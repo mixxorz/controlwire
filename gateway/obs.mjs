@@ -173,6 +173,26 @@ try {
     (await send("GetStreamStatus", {}, "automation")).outputActive,
     false,
   );
+  const weekly = { weekday: 7, time: "09:49:30", zone: "Asia/Manila" };
+  for (const [id, schedule, expected] of [
+    ["weekly-open", weekly, 200],
+    ["weekly-bounded", { ...weekly, until: "2099-12-31" }, 200],
+    ["weekly-invalid", { ...weekly, until: "2099-02-29" }, 400],
+  ]) {
+    const [status, result] = await api("tasks/" + id, "PUT", {
+      schedule,
+      steps: [{ requestType: "GetStreamStatus" }],
+    });
+    assert.equal(status, expected, id + ": " + JSON.stringify(result));
+    if (status === 200) {
+      assert.deepEqual(state().tasks[id].spec.schedule, schedule);
+      assert.match(result.next, /T01:49:30Z$/);
+    } else {
+      assert.equal(result.error, "invalid_weekly");
+      assert.equal(state().tasks[id], undefined);
+    }
+    console.log(id, status);
+  }
   await send("CreateScene", { sceneName });
   await send("CreateInput", {
     sceneName,

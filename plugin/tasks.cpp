@@ -73,7 +73,7 @@ static bool only(Object obj, QStringList keys) {
     return true;
 }
 QString Tasks::validate(Object spec, bool automation) const {
-    auto schedule = spec["schedule"].toObject();
+    const auto schedule = spec["schedule"].toObject();
     auto steps = spec["steps"].toArray();
     auto deadline = spec.value("deadlineSeconds").toInt(-1);
     if (!only(spec, {"schedule", "steps", "deadlineSeconds", "enabled"}) ||
