@@ -1,0 +1,17 @@
+node_modules/
+.wrangler/
+.dev.vars*
+.env*
+build*/
+dist/
+.deps/
+*.user
+.DS_Store
+device.json
+tasks.json
+tasks.json.lock
+grants.json
+release/
+sdk/
+controlwire-*.tar.gz
+controlwire-*.zip

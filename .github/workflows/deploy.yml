@@ -1,0 +1,53 @@
+name: Deploy ControlWire
+on: workflow_dispatch
+permissions:
+  contents: read
+concurrency:
+  group: controlwire-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.repository == 'mixxorz/controlwire' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: gateway
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - run: npm ci && npm run check && npm test
+      - name: Deploy Worker and Durable Object migration
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CONTROLWIRE_GRANTS: ${{ secrets.CONTROLWIRE_GRANTS }}
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          set -euo pipefail
+          : "${CLOUDFLARE_API_TOKEN:?Missing Cloudflare token}"
+          : "${CLOUDFLARE_ACCOUNT_ID:?Missing account ID}"
+          umask 077
+          file="$(mktemp --suffix=.json)"
+          trap 'rm -f "$file"' EXIT
+          node --input-type=module - "$file" <<'JS'
+          import {writeFileSync} from 'node:fs';
+          let grants;
+          try { grants = JSON.parse(process.env.CONTROLWIRE_GRANTS || '[]'); }
+          catch { throw Error('Invalid grant JSON'); }
+          if (!Array.isArray(grants) || !grants.every(g =>
+            g && Object.keys(g).length===3 &&
+            /^[a-zA-Z0-9_-]{1,64}$/.test(g.device ?? '') &&
+            ['device','operator','automation'].includes(g.role) &&
+            /^[a-f0-9]{64}$/.test(g.sha256)) ||
+            new Set(grants.map(g=>g.sha256)).size!==grants.length)
+            throw Error('Invalid credential registry');
+          writeFileSync(process.argv[2], JSON.stringify({GRANTS:JSON.stringify(grants)}));
+          JS
+          ./node_modules/.bin/wrangler deploy --secrets-file "$file"
