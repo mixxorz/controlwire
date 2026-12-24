@@ -1,0 +1,79 @@
+name: Publish ControlWire v0.1.0 test release
+on: workflow_dispatch
+permissions: {}
+concurrency: controlwire-release-v0.1.0
+
+jobs:
+  release:
+    if: github.repository == 'mixxorz/controlwire' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TARGET: eb34a17feaa625c0862965fb39e4bf2f11130d41
+      DRAFT: "495949692"
+    steps:
+      # No checkout or artifact execution. PR #1 and its main merge have identical trees.
+      - name: Verify main CI and recover the exact packages tested in PR 1
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          gh api "$repo/actions/runs/51564634207" | jq -e '
+            .event == "push" and .head_branch == "main" and .head_sha == env.TARGET
+            and .path == ".github/workflows/ci.yml" and .conclusion == "success"'
+          gh api "$repo/actions/runs/51563890670" | jq -e '
+            .head_repository.full_name == env.GITHUB_REPOSITORY and .conclusion == "success"
+            and .head_sha == "a406dd2d76786765418d54dd622b78a0ed4a5eb9"'
+
+          # Pin both the GitHub artifact archive and the enclosed release file.
+          package() {
+            local id=$1 archive_sha=$2 file=$3 package_sha=$4
+            gh api "$repo/actions/artifacts/$id/zip" > "$id.zip"
+            echo "$archive_sha  $id.zip" | sha256sum --check -
+            unzip -p "$id.zip" "$file" > "$file"
+            echo "$package_sha  $file" >> SHA256SUMS.txt
+          }
+          package 17759241681 150cb7677471db196a23f9fee1a8bf551a0a9f227b4f0efacf02336d616ce98a \
+            controlwire-macos.zip 60d0de1e7f1205bbc120cfa5b5850be4f446eb89eb8225d825081819324bcf4b
+          package 17757759840 78a185057d2ce4b91da7c95e768a00f11844367b743587203e3ffab2a956d23b \
+            controlwire-windows-x64.zip 951d23831399662233fe57181cf17fd0f295ae835a7b78c18263e1339ee5cb08
+          package 17758806682 c7c2d3a91e24567dfe63283b00fcb4e500d24d1be4aa42b72fb192f6eef56966 \
+            controlwire-linux-x64.tar.gz 6ad37b367b9355cb9fa82f4482732e8393b31e8b1ac22c9d091cb7869c98029e
+          sha256sum --check SHA256SUMS.txt
+
+      - name: Attach verified assets to the existing draft and publish as a prerelease
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          release="$repo/releases/$DRAFT"
+          check_draft() {
+            gh api "$release" > draft.json
+            jq -e '.draft and .prerelease and .tag_name == "v0.1.0"
+              and .target_commitish == env.TARGET' draft.json
+            gh api "$repo/git/matching-refs/tags/v0.1.0" |
+              jq -e 'all(.[]; .ref != "refs/tags/v0.1.0")'
+          }
+          check_draft
+          files=(controlwire-macos.zip controlwire-windows-x64.zip controlwire-linux-x64.tar.gz SHA256SUMS.txt)
+          for file in "${files[@]}"; do
+            # On a partial run, keep existing assets. Verify every digest before publishing.
+            if jq -e --arg name "$file" 'any(.assets[]; .name == $name)' draft.json; then
+              continue
+            fi
+            curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H 'Content-Type: application/octet-stream' \
+              --data-binary "@$file" "https://uploads.github.com/$release/assets?name=$file" > /dev/null
+          done
+          check_draft
+          jq -e '.assets | length == 4' draft.json
+          for file in "${files[@]}"; do
+            hash=$(sha256sum "$file" | cut -d' ' -f1)
+            jq -e --arg name "$file" --arg digest "sha256:$hash" \
+              'any(.assets[]; .name == $name and .state == "uploaded" and .digest == $digest)' draft.json
+          done
+          gh api --method PATCH "$release" -F draft=false -F prerelease=true -f make_latest=false |
+            jq -e 'select(.draft == false and .prerelease) | .html_url'
