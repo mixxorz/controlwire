@@ -35,6 +35,6 @@ To pause automation use **Disarm schedules and remote changes**. To retire a cue
 
 ## Verification and limits
 
-Linux OBS 30.2.3, obs-websocket 5.5.2 and Qt 6.8.2 were exercised via a local Worker runtime and HTTPS/WSS. The WSS-only module found 146 supported requests. The isolated tests also paired, cancelled and disarmed through the OBS Tools panel. Tests cover a subset, including a scene change and explicit mute. Windows and macOS packaging, production Cloudflare behavior, real stream startup and public broadcast timing still need verification. Review the [architecture and security notes](docs/protocol.md) before granting operator access.
+Linux OBS 30.2.3, obs-websocket 5.5.2 and Qt 6.8.2 were exercised via a local Worker runtime and HTTPS/WSS. The WSS-only module found 146 supported requests. The isolated tests also paired, cancelled and disarmed through the OBS Tools panel. Tests cover a subset, including a scene change and explicit mute. CI builds Windows and macOS packages and runs the scheduler tests on both platforms. Loading those packages in desktop OBS, production Cloudflare behavior, real stream startup and public broadcast timing still need verification. Review the [architecture and security notes](docs/protocol.md) before granting operator access.
 
 ControlWire is licensed under [GPL-2.0-or-later](LICENSE). See [third-party notices](THIRD_PARTY.md). This is an independent project with no endorsement from the OBS Project.
