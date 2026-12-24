@@ -1,0 +1,118 @@
+name: ControlWire CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+
+jobs:
+  rehearsal:
+    runs-on: ubuntu-24.04
+    container: node:24-trixie
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install OBS and Qt
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends cmake g++ libobs-dev obs-studio obs-plugins qt6-base-dev qt6-websockets-dev libgl1-mesa-dri mesa-utils xvfb xauth openssl
+      - name: Test gateway
+        working-directory: gateway
+        run: |
+          npm ci
+          npm run check
+          npm test
+          ./node_modules/.bin/wrangler deploy --dry-run --outdir ../build-worker
+      - name: Test plugin and isolated OBS
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DCW_LOOPBACK=OFF
+          cmake --build build --parallel 2
+          ctest --test-dir build --output-on-failure
+          cmake --install build --prefix dist
+          cd gateway
+          plugin=../dist/controlwire/bin/64bit/controlwire.so
+          xvfb-run -a node obs.mjs "$plugin"
+          xvfb-run -a node obs.mjs "$plugin" --override
+          xvfb-run -a node obs.mjs "$plugin" --panel
+      - name: Package WSS-only module
+        run: |
+          cp -R LICENSE THIRD_PARTY.md README.md docs dist/
+          git -c safe.directory="$PWD" archive --format=zip --output=dist/source.zip HEAD
+          tar -czf controlwire-linux-x64.tar.gz -C dist .
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: controlwire-linux-x64
+          path: controlwire-linux-x64.tar.gz
+
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            preset: windows-x64
+          - os: macos-15
+            preset: macos
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      # The upstream template verifies the dependency archives and builds
+      # the OBS 31.1.1 Development components into sdk/.deps.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: obsproject/obs-plugintemplate
+          ref: 3e7d7ac3b5342cd7d9b88890b9c70b472d1520fc
+          path: sdk
+          persist-credentials: false
+      - run: cmake --preset ${{ matrix.preset }}
+        working-directory: sdk
+      - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06
+        with:
+          version: "6.8.3"
+          modules: qtwebsockets
+      - if: runner.os == 'Windows'
+        run: cmake -B build -G "Visual Studio 17 2022" -A x64 "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR;$pwd/sdk/.deps;$pwd/sdk/.deps/obs-deps-2025-07-11-x64"
+      - if: runner.os == 'macOS'
+        run: |
+          cmake -B build -G Xcode "-DCMAKE_PREFIX_PATH=$QT_ROOT_DIR;$PWD/sdk/.deps;$PWD/sdk/.deps/obs-deps-2025-07-11-universal" \
+            -DCMAKE_FRAMEWORK_PATH="$PWD/sdk/.deps/Frameworks" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64'
+      - run: cmake --build build --config Release --parallel
+      - run: ctest --test-dir build -C Release --output-on-failure
+      - run: cmake --install build --config Release --prefix dist
+      - name: Include documentation and corresponding sources
+        shell: bash
+        run: |
+          cp -R docs dist/
+          git archive --format=zip --output=dist/source.zip HEAD
+          source=qtwebsockets-everywhere-src-6.8.3.tar.xz
+          curl -fsSL --retry 3 "https://download.qt.io/archive/qt/6.8/6.8.3/submodules/$source" -o "dist/$source"
+          python -c "import hashlib, pathlib; assert hashlib.sha256(pathlib.Path('dist/$source').read_bytes()).hexdigest() == 'fc6310c1b12d6e22a31062727aa6574ed69239d036c8a4247b3b089902709b11'"
+      - if: runner.os == 'Windows'
+        run: |
+          Copy-Item "$env:QT_ROOT_DIR/bin/Qt6WebSockets.dll" dist/obs-plugins/64bit/
+          Copy-Item LICENSE, GPL-3.0.txt, LGPL-3.0.txt, THIRD_PARTY.md, README.md dist/
+          Compress-Archive -Path dist/* -DestinationPath controlwire-windows-x64.zip
+      - if: runner.os == 'macOS'
+        run: |
+          plugin=dist/controlwire.plugin
+          mkdir -p "$plugin/Contents/Frameworks"
+          ditto "$QT_ROOT_DIR/lib/QtWebSockets.framework" "$plugin/Contents/Frameworks/QtWebSockets.framework"
+          lipo "$plugin/Contents/MacOS/controlwire" -verify_arch arm64 x86_64
+          lipo "$plugin/Contents/Frameworks/QtWebSockets.framework/Versions/A/QtWebSockets" -verify_arch arm64 x86_64
+          otool -L "$plugin/Contents/MacOS/controlwire"
+          codesign --force --deep --sign - "$plugin"
+          codesign --verify --deep --strict "$plugin"
+          cp LICENSE GPL-3.0.txt LGPL-3.0.txt THIRD_PARTY.md README.md dist/
+          ditto -c -k --sequesterRsrc dist controlwire-macos.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: controlwire-${{ matrix.preset }}
+          path: controlwire-*.zip
+          if-no-files-found: error
