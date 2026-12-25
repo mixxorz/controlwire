@@ -4,6 +4,8 @@
 #include <util/platform.h>
 #include <QDir>
 #include <QFileInfo>
+#include <QPluginLoader>
+#include <QSslSocket>
 
 OBS_DECLARE_MODULE()
 MODULE_EXPORT const char *obs_module_name() { return "ControlWire"; }
@@ -27,6 +29,23 @@ bool obs_module_load() {
     const auto relative = "controlwire/" + version + "/controlwire-core.dll";
 #endif
     const auto path = QDir::cleanPath(QFileInfo(binary).absoluteDir().filePath(relative)).toUtf8();
+    // OBS ships Qt Network without a TLS provider. Load only this
+    // versioned backend by absolute path, never extend Qt's global plugin paths.
+    // QPluginLoader keeps its instance alive until application shutdown.
+    if (QSslSocket::availableBackends().isEmpty()) {
+#ifdef __APPLE__
+        const auto backend = "tls/libqsecuretransportbackend.dylib";
+#else
+        const auto backend = "tls/qschannelbackend.dll";
+#endif
+        QPluginLoader tls(QFileInfo(QString::fromUtf8(path)).absoluteDir().filePath(backend));
+        if (!tls.instance())
+            blog(LOG_WARNING, "[ControlWire] Cannot load the Qt %s TLS plugin. Reinstall the entire package.", qVersion());
+    }
+    if (QSslSocket::supportsSsl())
+        blog(LOG_INFO, "[ControlWire] TLS backend %s", qPrintable(QSslSocket::activeBackend()));
+    else
+        blog(LOG_WARNING, "[ControlWire] No working TLS backend. WSS unavailable.");
     runtime = os_dlopen(path.constData());
     if (!runtime) {
         blog(LOG_ERROR, "[ControlWire] Cannot load Qt %s runtime. Install the complete package.", qVersion());

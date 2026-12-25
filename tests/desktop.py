@@ -48,6 +48,9 @@ def check(host, plugin, version, arch):
         raise RuntimeError("Unexpected Qt version")
     shutil.copy2(probe, exe)
     env = dict(os.environ, PATH="/usr/bin:/bin" if mac else os.environ["SystemRoot"] + r"\System32")
+    for key in list(env):
+        if key.upper().startswith(("QT_", "QML", "DYLD_")):
+            del env[key]
     run(*cmd, "load", cwd=exe.parent, env=env)
     # An incomplete installation must never fall back to another Qt runtime.
     missing = runtime.with_name("missing")
@@ -58,6 +61,10 @@ def check(host, plugin, version, arch):
         missing.rename(runtime)
 
 
+def frontend(base, arch):
+    run("node", "desktop.mjs", base, plugin, tag, arch, cwd="gateway")
+
+
 with TemporaryDirectory() as tmp:
     root = Path(tmp).resolve()
     plugin = root / "installed plugin"
@@ -66,7 +73,7 @@ with TemporaryDirectory() as tmp:
         run("codesign", "--verify", "--deep", "--strict", plugin / "controlwire.plugin")
     else:
         run("7z", "x", "controlwire-windows-x64.zip", "-o" + str(plugin))
-    for tag, spec in packages.items():
+    for tag, spec in reversed(packages.items()):
         for suffix, digest in spec.items():
             if not suffix.startswith("macOS" if mac else "Windows"):
                 continue
@@ -86,9 +93,14 @@ with TemporaryDirectory() as tmp:
                     try:
                         (base / "MacOS").mkdir()
                         (base / "Frameworks").symlink_to(mount / "OBS.app/Contents/Frameworks")
-                        check(base, plugin, spec["qt"], "arm64" if "Apple" in name else "x86_64")
+                        arch = "arm64" if "Apple" in name else "x86_64"
+                        check(base, plugin, spec["qt"], arch)
+                        if tag in ("31.1.0", "33.0.3"):
+                            frontend(base, arch)
                     finally:
                         run("hdiutil", "detach", mount)
                 else:
-                    run("7z", "x", archive, "bin/64bit/*", "-o" + str(base))
+                    run("7z", "x", archive, "-o" + str(base))
                     check(base / "bin/64bit", plugin, spec["qt"], "x86_64")
+                    if tag in ("31.1.0", "33.0.3"):
+                        frontend(base, "x86_64")

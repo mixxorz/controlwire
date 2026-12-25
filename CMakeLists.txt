@@ -32,12 +32,22 @@ if(CW_PLUGIN)
     # matching Qt WebSockets binary beside each copy of the implementation.
     find_package(Qt6 6.8.3 EXACT REQUIRED COMPONENTS Widgets WebSockets)
     add_library(controlwire MODULE plugin/loader.cpp)
-    target_link_libraries(controlwire PRIVATE OBS::libobs Qt6::Core)
+    target_link_libraries(controlwire PRIVATE OBS::libobs Qt6::Core Qt6::Network)
     set_target_properties(controlwire PROPERTIES PREFIX "")
     set(core controlwire-core)
     if(BUILD_TESTING)
       add_executable(obs-load tests/obs-load.cpp)
-      target_link_libraries(obs-load PRIVATE OBS::libobs)
+      target_link_libraries(obs-load PRIVATE OBS::libobs Qt6::Network)
+      # Inject an ephemeral CA in the CI host only. Never install this module.
+      add_library(cw-test-ca MODULE tests/desktop-ca.cpp)
+      target_link_libraries(cw-test-ca PRIVATE OBS::libobs Qt6::Network)
+      set_target_properties(cw-test-ca PROPERTIES PREFIX "")
+      if(APPLE)
+        set_target_properties(cw-test-ca PROPERTIES BUNDLE TRUE BUNDLE_EXTENSION plugin
+          XCODE_ATTRIBUTE_GENERATE_INFOPLIST_FILE YES
+          XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "com.github.mixxorz.controlwire-test-ca"
+          BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH "@executable_path/../Frameworks")
+      endif()
       set_target_properties(obs-load PROPERTIES BUILD_WITH_INSTALL_RPATH TRUE
         INSTALL_RPATH "@executable_path/../Frameworks")
     endif()

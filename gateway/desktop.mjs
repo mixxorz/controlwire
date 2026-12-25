@@ -1,0 +1,308 @@
+// CI-only. Launch the official OBS app in a disposable hosted runner account.
+// Neither the TLS fixture nor any test key is in the distributed plugin.
+import assert from "node:assert/strict";
+import { spawn, execFileSync } from "node:child_process";
+import { once } from "node:events";
+import {
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+  mkdirSync,
+  rmSync,
+  readdirSync,
+  cpSync,
+} from "node:fs";
+import { tmpdir, homedir } from "node:os";
+import { resolve, dirname, join } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+import { createServer, setDefaultCACertificates } from "node:tls";
+import net from "node:net";
+import { fixture } from "./fixture.mjs";
+
+assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted");
+assert.equal(process.env.GITHUB_ACTIONS, "true");
+const [base, pkg, version, arch] = process.argv.slice(2);
+const mac = process.platform === "darwin";
+const host = "127.0.0.1";
+const root = mac
+  ? join(homedir(), "Library/Application Support/obs-studio")
+  : join(base, "config/obs-studio");
+const exe = join(
+  base,
+  mac ? "mount/OBS.app/Contents/MacOS/OBS" : "bin/64bit/obs64.exe",
+);
+const scratch = mkdtempSync(join(tmpdir(), "controlwire-"));
+function openssl(...args) {
+  execFileSync("openssl", args, { cwd: scratch, stdio: "ignore" });
+}
+function selfSigned(id) {
+  openssl(
+    "req",
+    "-x509",
+    "-newkey",
+    "rsa:2048",
+    "-nodes",
+    "-subj",
+    "/CN=" + id,
+    "-days",
+    "1",
+    "-addext",
+    "basicConstraints=critical,CA:TRUE",
+    "-keyout",
+    id + ".key",
+    "-out",
+    id + ".pem",
+  );
+}
+const read = (name) => readFileSync(join(scratch, name), "utf8");
+function put(name, data) {
+  const path = join(root, name);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, typeof data === "string" ? data : JSON.stringify(data), {
+    mode: 0o600,
+  });
+}
+const listen = async (server) => {
+  server.listen(0, host);
+  await once(server, "listening");
+  return server.address().port;
+};
+let obs,
+  mf,
+  relay,
+  bad,
+  log = "",
+  leaked = false;
+const sockets = new Set();
+function logs() {
+  try {
+    return (
+      log +
+      readdirSync(join(root, "logs"))
+        .map((f) => readFileSync(join(root, "logs", f), "utf8"))
+        .join("\n")
+    );
+  } catch {
+    return log;
+  }
+}
+async function until(predicate, label) {
+  for (let n = 0; n < 180; n++) {
+    if (obs.exitCode !== null || obs.signalCode)
+      throw Error("OBS exited " + obs.exitCode);
+    if (await predicate()) return;
+    await wait(250);
+  }
+  throw Error("Timed out waiting for " + label);
+}
+// Never reuse, overwrite or clean up an existing OBS home.
+mkdirSync(dirname(root), { recursive: true });
+mkdirSync(root, { mode: 0o700 });
+try {
+  selfSigned("controlwire-ca");
+  selfSigned("untrusted");
+  openssl(
+    "req",
+    "-new",
+    "-newkey",
+    "rsa:2048",
+    "-nodes",
+    "-subj",
+    "/CN=localhost",
+    "-keyout",
+    "server.key",
+    "-out",
+    "server.csr",
+  );
+  writeFileSync(
+    join(scratch, "extensions"),
+    "basicConstraints=CA:FALSE\nsubjectAltName=IP:127.0.0.1,DNS:localhost\nextendedKeyUsage=serverAuth\nkeyUsage=digitalSignature,keyEncipherment\n",
+  );
+  openssl(
+    "x509",
+    "-req",
+    "-in",
+    "server.csr",
+    "-CA",
+    "controlwire-ca.pem",
+    "-CAkey",
+    "controlwire-ca.key",
+    "-CAcreateserial",
+    "-days",
+    "1",
+    "-extfile",
+    "extensions",
+    "-out",
+    "server.pem",
+  );
+  setDefaultCACertificates([read("controlwire-ca.pem")]);
+  const gateway = await fixture({
+    https: true,
+    httpsCert: read("server.pem"),
+    httpsKey: read("server.key"),
+  });
+  mf = gateway.mf;
+  const { api, tokens, origin } = gateway;
+  assert.match(origin, /^https:\/\/127\.0\.0\.1:/);
+  const goodPort = Number(new URL(origin).port);
+  bad = createServer(
+    { cert: read("untrusted.pem"), key: read("untrusted.key") },
+    (s) => {
+      s.on("error", () => {});
+      s.on("data", () => {
+        leaked = true;
+      });
+    },
+  );
+  let port = await listen(bad);
+  // Relay the encrypted byte stream unchanged, switching endpoints only
+  // between TCP connections. Terminate the live WSS connection to test retry.
+  relay = net.createServer((client) => {
+    const upstream = net.connect(port, host);
+    sockets.add(client);
+    client.on("close", () => {
+      sockets.delete(client);
+      upstream.destroy();
+    });
+    upstream.on("close", () => client.destroy());
+    client.on("error", () => client.destroy());
+    upstream.on("error", () => upstream.destroy());
+    client.pipe(upstream).pipe(client);
+  });
+  const address = await listen(relay);
+  const config =
+    "[General]\nMacOSPermissionsDialogLastShown=1\nFirstRun=true\nEnableAutoUpdates=false\n[Basic]\nProfile=Rehearsal\nProfileDir=Rehearsal\nSceneCollection=Rehearsal\nSceneCollectionFile=Rehearsal\nConfigOnNewProfile=false\n";
+  put("global.ini", config);
+  put("user.ini", config);
+  put(
+    "basic/profiles/Rehearsal/basic.ini",
+    "[General]\nName=Rehearsal\n[Video]\nBaseCX=640\nBaseCY=360\nOutputCX=640\nOutputCY=360\n",
+  );
+  put("basic/profiles/Rehearsal/service.json", {
+    type: "rtmp_custom",
+    settings: { server: "rtmp://127.0.0.1:1/isolated", key: "offline" },
+  });
+  put("basic/scenes/Rehearsal.json", {
+    name: "Rehearsal",
+    sources: [{ name: "Rehearsal", id: "scene", settings: { items: [] } }],
+    current_scene: "Rehearsal",
+    current_program_scene: "Rehearsal",
+  });
+  put("plugin_config/obs-websocket/config.json", {
+    server_enabled: false,
+    first_load: false,
+  });
+  put("plugin_config/controlwire/device.json", {
+    device: "studio",
+    origin: "wss://" + host + ":" + address,
+    token: tokens.device,
+  });
+  if (mac) {
+    const plugins = join(root, "plugins");
+    mkdirSync(plugins);
+    for (const [dir, name] of [
+      [pkg, "controlwire.plugin"],
+      [resolve("../build/Release"), "cw-test-ca.plugin"],
+    ])
+      execFileSync("ditto", [join(dir, name), join(plugins, name)]);
+  } else {
+    cpSync(join(pkg, "obs-plugins"), join(base, "obs-plugins"), {
+      recursive: true,
+    });
+    cpSync(
+      resolve("../build/Release/cw-test-ca.dll"),
+      join(base, "obs-plugins/64bit/cw-test-ca.dll"),
+    );
+  }
+  const env = {
+    ...process.env,
+    CW_TEST_CA: join(scratch, "controlwire-ca.pem"),
+    PATH: mac ? "/usr/bin:/bin" : process.env.SystemRoot + "\\System32",
+  };
+  for (const key of Object.keys(env))
+    if (/^(QT_|QML|DYLD_|OBS_)/i.test(key)) delete env[key];
+  const args = [
+    "--multi",
+    "--disable-updater",
+    "--disable-shutdown-check",
+    "--disable-missing-files-check",
+  ];
+  obs = spawn(
+    mac ? "/usr/bin/arch" : exe,
+    mac ? ["-" + arch, exe, ...args] : ["--portable", ...args],
+    { env, cwd: dirname(exe) },
+  );
+  for (const s of [obs.stdout, obs.stderr])
+    s.on("data", (chunk) => (log += chunk));
+  await until(
+    () => logs().includes("[ControlWire] TLS certificate validation failed"),
+    "untrusted TLS rejection",
+  );
+  assert.equal(leaked, false);
+  assert.equal((await api("status"))[1].online, false);
+  console.log(version, arch, "untrusted certificate rejected before HTTP");
+  port = goodPort;
+  async function verify() {
+    await until(async () => {
+      const [status, result] = await api("status");
+      return status === 200 && result.online && result.stateHealthy;
+    }, "healthy OBS connection");
+    const send = async (type) => {
+      const [status, result] = await api("obs/" + type, "POST", {});
+      assert.equal(status, 200);
+      assert.equal(result.requestStatus.result, true);
+      return result.responseData;
+    };
+    assert.ok((await send("GetVersion")).obsVersion.startsWith(version));
+    assert.equal((await send("GetStreamStatus")).outputActive, false);
+    assert.ok(
+      (await send("GetSceneList")).scenes.some(
+        (s) => s.sceneName === "Rehearsal",
+      ),
+    );
+    console.log(
+      version,
+      arch,
+      "HTTPS status online + stateHealthy, GetVersion, inactive GetStreamStatus, GetSceneList passed",
+    );
+  }
+  await verify();
+  for (const s of sockets) s.destroy();
+  await until(async () => (await api("status"))[1].online === false, "offline");
+  console.log("Forced WSS disconnect observed");
+  await verify();
+  assert.equal(leaked, false);
+  assert.ok(!Object.values(tokens).some((t) => logs().includes(t)));
+  assert.ok(logs().includes("[CW test] Added ephemeral CA"));
+  if (mac)
+    assert.ok(
+      logs().includes("Rosetta translation used: " + (arch === "x86_64")),
+    );
+} catch (e) {
+  console.error(
+    logs()
+      .split("\n")
+      .filter(
+        (l) =>
+          /ControlWire|CW test|error:|Qt Version|Rosetta|OpenGL|D3D11|obs-websocket|TLS|failed|OBS Studio/i.test(
+            l,
+          ) && !/authorization|bearer|token|credential|password/i.test(l),
+      )
+      .map((l) => l.replace(/[a-z0-9_-]{40,}/gi, "[redacted]"))
+      .slice(-40)
+      .join("\n"),
+  );
+  throw e;
+} finally {
+  if (obs && obs.exitCode === null && !obs.signalCode) {
+    const closed = once(obs, "exit");
+    obs.kill("SIGKILL");
+    await closed;
+  }
+  relay?.close();
+  bad?.close();
+  for (const s of sockets) s.destroy();
+  if (mf) await mf.dispose();
+  for (const dir of [scratch, root])
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+}
