@@ -28,7 +28,9 @@ if [[ "$RUNNER_OS" == Windows ]]; then
 else
   download "$base/mac_x64/desktop/qt6_6111/qt6_6111/qt.qt6.6111.addons.qtwebsockets.clang_64/6.11.1-0-202605090526qtwebsockets-MacOS-MacOS_15-Clang-MacOS-MacOS_15-X86_64-ARM64.7z" \
     ws.7z 43e0a0bed24b5dbd7db8f8be8e39cb6d936b1068ce0d47af6ce040add004c930
-  7zz x ws.7z -ows 'lib/QtWebSockets.framework/*'
+  mkdir ws
+  (cd ws && cmake -E tar xf ../ws.7z)
+  test -L ws/lib/QtWebSockets.framework/QtWebSockets
   plugin=dist/controlwire.plugin
   loader="$plugin/Contents/MacOS/controlwire"
   lipo "$loader" -verify_arch arm64 x86_64
