@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+download() {
+  curl -fsSL --retry 4 "$1" -o "$2"
+  python -c "import hashlib, pathlib; assert hashlib.sha256(pathlib.Path('$2').read_bytes()).hexdigest() == '$3'"
+}
+cp -R docs LICENSE GPL-3.0.txt LGPL-3.0.txt THIRD_PARTY.md README.md dist/
+git archive --format=zip --output=dist/source.zip HEAD
+for version in 6.8.3 6.11.1; do
+  hash=fc6310c1b12d6e22a31062727aa6574ed69239d036c8a4247b3b089902709b11
+  if [[ "$version" == 6.11.1 ]]; then
+    hash=243e3aa11924c8c5c1645e892f62d013caa3766c57512ca926d5b58146646fbf
+  fi
+  src=qtwebsockets-everywhere-src-$version.tar.xz
+  download "https://download.qt.io/archive/qt/${version%.*}/$version/submodules/$src" "dist/$src" "$hash"
+done
+
+# Only the add-on is redistributed. OBS supplies all other Qt libraries.
+base=https://download.qt.io/online/qtsdkrepository
+if [[ "$RUNNER_OS" == Windows ]]; then
+  download "$base/windows_x86/desktop/qt6_6111/qt6_6111_msvc2022_64/qt.qt6.6111.addons.qtwebsockets.win64_msvc2022_64/6.11.1-0-202605090529qtwebsockets-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z" \
+    ws.7z 0cd0f67275e56473ba81ee75c2d7b1ece97eb580b124df0435522ef81af2cd7f
+  dir=dist/obs-plugins/64bit/controlwire
+  7z x ws.7z -ows bin/Qt6WebSockets.dll
+  cp "$QT_ROOT_DIR/bin/Qt6WebSockets.dll" "$dir/6.8.3/ControlWireSockets.dll"
+  cp ws/bin/Qt6WebSockets.dll "$dir/6.11.1/ControlWireSockets.dll"
+  (cd dist && 7z a ../controlwire-windows-x64.zip . -tzip)
+else
+  download "$base/mac_x64/desktop/qt6_6111/qt6_6111/qt.qt6.6111.addons.qtwebsockets.clang_64/6.11.1-0-202605090526qtwebsockets-MacOS-MacOS_15-Clang-MacOS-MacOS_15-X86_64-ARM64.7z" \
+    ws.7z 43e0a0bed24b5dbd7db8f8be8e39cb6d936b1068ce0d47af6ce040add004c930
+  7zz x ws.7z -ows 'lib/QtWebSockets.framework/*'
+  plugin=dist/controlwire.plugin
+  loader="$plugin/Contents/MacOS/controlwire"
+  lipo "$loader" -verify_arch arm64 x86_64
+  otool -L "$loader"
+  if otool -L "$loader" | grep -q QtWebSockets; then exit 1; fi
+  for version in 6.8.3 6.11.1; do
+    dir="$plugin/Contents/Resources/controlwire/$version"
+    qt="$QT_ROOT_DIR"
+    if [[ "$version" == 6.11.1 ]]; then qt=ws; fi
+    fw=QtWebSockets.framework
+    ditto "$qt/lib/$fw" "$dir/$fw"
+    core="$dir/controlwire-core.dylib"
+    ws="$fw/Versions/A/QtWebSockets"
+    lipo "$core" -verify_arch arm64 x86_64
+    lipo "$dir/$ws" -verify_arch arm64 x86_64
+    install_name_tool -change "@rpath/$ws" "@loader_path/$ws" "$core"
+    otool -L "$core"
+    codesign --force --sign - "$dir/$fw"
+    codesign --force --sign - "$core"
+  done
+  codesign --force --sign - "$plugin"
+  codesign --verify --deep --strict "$plugin"
+  ditto -c -k --sequesterRsrc dist controlwire-macos.zip
+fi

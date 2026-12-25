@@ -1,0 +1,32 @@
+{
+  "31.1.0": {
+    "qt": "6.8.3",
+    "macOS-Apple.dmg": "cc631294c08ce867ac127a351c615dc4388cac2aaaec5fcaa249ce8c183962bc",
+    "macOS-Intel.dmg": "156292d280bc41fc6dba55525d8b622fa3d73af98e6d14fbe43a1fd09bb80332",
+    "Windows-x64.zip": "551cb5c48b3103a4fc5a691eaa1e315e4fb40ffa1bc4e06b8eb4a01850af7f65"
+  },
+  "32.0.4": {
+    "qt": "6.8.3",
+    "macOS-Apple.dmg": "7c056644636a794cb18281af98d54b5795ad8b0985e950d93b8c510b645b6298",
+    "macOS-Intel.dmg": "7d610f5ab1c9d14290d827e449b2cc9ed99bb8b49a890d1cacf0611acebe44fa",
+    "Windows-x64.zip": "fd367a7f156319426f1a600720c1288ad0011da168dff41e0f94dbb18cc1dc0f"
+  },
+  "32.1.2": {
+    "qt": "6.8.3",
+    "macOS-Apple.dmg": "2aeb3aaa99544fefd557f10ac6550e73df71540dd57528b2a1e6f39a55ebacfb",
+    "macOS-Intel.dmg": "f7febee4c52e97930ffa9d8bcae79ee4c60c411827688cfbe36bc53edc51616e",
+    "Windows-x64.zip": "8d97e4563bd8d22d03e63042aa7dccede1d555c9bd35ce8a9e5019b0d0201bf6"
+  },
+  "32.2.2": {
+    "qt": "6.11.1",
+    "macOS-Apple.dmg": "920d6f26703d2df6e4085bd3c1cbed30488325084136c7a6e9e37021fbd6aaf7",
+    "macOS-Intel.dmg": "f8d8afe3dffdc86efa0698c02ff0c997866bac3e6208ddaf56d37108baacf197",
+    "Windows-x64.zip": "4d6e40e3ab155f56b30de517380566a206d74b63cdf5ad49aa596924768f97e1"
+  },
+  "33.0.3": {
+    "qt": "6.11.1",
+    "macOS-Apple.dmg": "92212873b6f84c54285203cac3f846590ac00dfad76b312cf266100ff5edf0c8",
+    "macOS-Intel.dmg": "45269723d1265563524cb3d635fe090a0b0e1104e3a2eb02ee5355bd16742903",
+    "Windows-x64.zip": "18a68c325adbda6f6082d5281021a8d1e35a6432842800618e8690b71925c107"
+  }
+}
