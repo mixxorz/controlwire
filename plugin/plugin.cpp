@@ -20,6 +20,8 @@
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QTimer>
+#include <QSslSocket>
+#include <QSslConfiguration>
 #include <QWebSocket>
 #include <memory>
 
@@ -79,6 +81,7 @@ class Panel final : public QDialog {
     QPushButton safety;
     Object shown;
     bool waiting = false;
+    QString failure, lastLogged;
 
   public:
     Panel(QWidget *parent) : QDialog(parent) {
@@ -161,11 +164,13 @@ class Panel final : public QDialog {
         watchdog.setSingleShot(true);
         connect(&retry, &QTimer::timeout, this, &Panel::dial);
         connect(&watchdog, &QTimer::timeout, this, [this] {
+            failure = "Connection timed out";
             socket.abort();
             reconnect();
         });
         connect(&heartbeat, &QTimer::timeout, this, [this] {
             if (waiting) {
+                failure = "Heartbeat timed out";
                 socket.abort();
                 reconnect();
                 return;
@@ -182,9 +187,15 @@ class Panel final : public QDialog {
             retry.stop();
             waiting = false;
             heartbeat.start(30000);
+            lastLogged.clear();
+            blog(LOG_INFO, "[ControlWire] Gateway connected");
             status.setText("Connected");
         });
         connect(&socket, &QWebSocket::disconnected, this, &Panel::reconnect);
+        connect(&socket, &QWebSocket::sslErrors, this, [this](const QList<QSslError> &errors) {
+            if (!errors.isEmpty())
+                failure = QString("TLS certificate validation failed (code %1)").arg(int(errors.first().error()));
+        });
 #if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
         connect(&socket, &QWebSocket::errorOccurred, this, [this] { reconnect(); });
 #else
@@ -298,13 +309,29 @@ class Panel final : public QDialog {
         }
     }
     void reconnect() {
-        if (!retry.isActive())
-            blog(LOG_DEBUG, "[ControlWire] Socket disconnected (error %d)", int(socket.error()));
         heartbeat.stop();
         watchdog.stop();
         if (retry.isActive())
             return;
-        status.setText("Disconnected • Retrying (check gateway and token)");
+        // Never print Qt's raw error, peer-supplied text, URLs or headers.
+        if (failure.isEmpty()) {
+            const auto detail = socket.errorString();
+            if (detail.startsWith("QWebSocketPrivate::processHandshake: Unsupported WWW-Authenticate"))
+                failure = "HTTP 401 - check device token";
+            else if (detail.startsWith("QWebSocketPrivate::processHandshake: Unhandled http status code: 403 "))
+                failure = "HTTP 403 - check device ID, role or access policy";
+            else if (socket.error() == QAbstractSocket::HostNotFoundError)
+                failure = "DNS lookup failed - check gateway";
+            else if (socket.error() == QAbstractSocket::SslHandshakeFailedError)
+                failure = "TLS handshake failed - check trust and system clock";
+            else
+                failure = QString("Gateway disconnected (socket error %1)").arg(int(socket.error()));
+        }
+        if (failure != lastLogged) {
+            blog(LOG_WARNING, "[ControlWire] %s. Retrying.", qPrintable(failure));
+            lastLogged = failure;
+        }
+        status.setText(failure + " • Retrying");
         retry.start(backoff * 1000 + int(QRandomGenerator::global()->bounded(1000)));
         backoff = qMin(60, backoff * 2);
     }
@@ -315,9 +342,21 @@ class Panel final : public QDialog {
         }
         if (socket.state() != QAbstractSocket::UnconnectedState)
             socket.abort();
+        failure.clear();
         QUrl url(config["origin"].toString());
+        if (url.scheme() == "wss" && !QSslSocket::supportsSsl()) {
+            failure = "TLS unavailable - reinstall the complete plugin";
+            reconnect();
+            return;
+        }
+        if (url.scheme() == "wss") {
+            auto tls = QSslConfiguration::defaultConfiguration();
+            tls.setPeerVerifyMode(QSslSocket::VerifyPeer);
+            socket.setSslConfiguration(tls);
+        }
         url.setPath("/v1/devices/" + config["device"].toString() + "/connect");
         QNetworkRequest req(url);
+        req.setRawHeader("User-Agent", "ControlWire/0.1.0");
         req.setRawHeader("Authorization", "Bearer " + config["token"].toString().toUtf8());
         status.setText("Connecting…");
         watchdog.start(12000);

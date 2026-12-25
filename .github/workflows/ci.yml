@@ -86,31 +86,16 @@ jobs:
       - run: cmake --build build --config Release --parallel
       - run: ctest --test-dir build -C Release --output-on-failure
       - run: cmake --install build --config Release --prefix dist
-      - name: Include documentation and corresponding sources
+      - name: Package versioned WebSockets runtimes and sources
         shell: bash
-        run: |
-          cp -R docs dist/
-          git archive --format=zip --output=dist/source.zip HEAD
-          source=qtwebsockets-everywhere-src-6.8.3.tar.xz
-          curl -fsSL --retry 3 "https://download.qt.io/archive/qt/6.8/6.8.3/submodules/$source" -o "dist/$source"
-          python -c "import hashlib, pathlib; assert hashlib.sha256(pathlib.Path('dist/$source').read_bytes()).hexdigest() == 'fc6310c1b12d6e22a31062727aa6574ed69239d036c8a4247b3b089902709b11'"
-      - if: runner.os == 'Windows'
-        run: |
-          Copy-Item "$env:QT_ROOT_DIR/bin/Qt6WebSockets.dll" dist/obs-plugins/64bit/
-          Copy-Item LICENSE, GPL-3.0.txt, LGPL-3.0.txt, THIRD_PARTY.md, README.md dist/
-          Compress-Archive -Path dist/* -DestinationPath controlwire-windows-x64.zip
-      - if: runner.os == 'macOS'
-        run: |
-          plugin=dist/controlwire.plugin
-          mkdir -p "$plugin/Contents/Frameworks"
-          ditto "$QT_ROOT_DIR/lib/QtWebSockets.framework" "$plugin/Contents/Frameworks/QtWebSockets.framework"
-          lipo "$plugin/Contents/MacOS/controlwire" -verify_arch arm64 x86_64
-          lipo "$plugin/Contents/Frameworks/QtWebSockets.framework/Versions/A/QtWebSockets" -verify_arch arm64 x86_64
-          otool -L "$plugin/Contents/MacOS/controlwire"
-          codesign --force --deep --sign - "$plugin"
-          codesign --verify --deep --strict "$plugin"
-          cp LICENSE GPL-3.0.txt LGPL-3.0.txt THIRD_PARTY.md README.md dist/
-          ditto -c -k --sequesterRsrc dist controlwire-macos.zip
+        run: bash .github/package-desktop.sh
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - run: npm ci
+        working-directory: gateway
+      - name: Test packaged plugin and WSS in official OBS distributions
+        run: python tests/desktop.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: controlwire-${{ matrix.preset }}
