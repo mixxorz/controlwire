@@ -1,7 +1,7 @@
-name: Publish ControlWire v0.1.0 test release
+name: Publish ControlWire v0.1.1
 on: workflow_dispatch
 permissions: {}
-concurrency: controlwire-release-v0.1.0
+concurrency: controlwire-release-v0.1.1
 
 jobs:
   release:
@@ -13,21 +13,22 @@ jobs:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
-      TARGET: eb34a17feaa625c0862965fb39e4bf2f11130d41
-      DRAFT: "495949692"
+      TARGET: 3ff971b29cfd467ec9a539a5c4a2d26af9f24d90
+      DRAFT: "497576128"
     steps:
-      # No checkout or artifact execution. PR #1 and its main merge have identical trees.
-      - name: Verify main CI and recover the exact packages tested in PR 1
+      # No checkout or artifact execution. PR #3 and its main merge have identical trees.
+      - name: Verify main CI and recover the exact packages tested in PR 3
         shell: bash
         run: |
           set -euo pipefail
           repo="repos/$GITHUB_REPOSITORY"
-          gh api "$repo/actions/runs/51564634207" | jq -e '
+          gh api "$repo/actions/runs/51824734668" | jq -e '
             .event == "push" and .head_branch == "main" and .head_sha == env.TARGET
             and .path == ".github/workflows/ci.yml" and .conclusion == "success"'
-          gh api "$repo/actions/runs/51563890670" | jq -e '
+          gh api "$repo/actions/runs/51818655498" | jq -e '
             .head_repository.full_name == env.GITHUB_REPOSITORY and .conclusion == "success"
-            and .head_sha == "a406dd2d76786765418d54dd622b78a0ed4a5eb9"'
+            and .path == ".github/workflows/ci.yml" and .event == "pull_request"
+            and .head_sha == "5a97a0e23b80c0875ea1fe7cca2cee74df85db85"'
 
           # Pin both the GitHub artifact archive and the enclosed release file.
           package() {
@@ -35,17 +36,39 @@ jobs:
             gh api "$repo/actions/artifacts/$id/zip" > "$id.zip"
             echo "$archive_sha  $id.zip" | sha256sum --check -
             unzip -p "$id.zip" "$file" > "$file"
-            echo "$package_sha  $file" >> SHA256SUMS.txt
+            echo "$package_sha  $file" | sha256sum --check -
           }
-          package 17759241681 150cb7677471db196a23f9fee1a8bf551a0a9f227b4f0efacf02336d616ce98a \
-            controlwire-macos.zip 60d0de1e7f1205bbc120cfa5b5850be4f446eb89eb8225d825081819324bcf4b
-          package 17757759840 78a185057d2ce4b91da7c95e768a00f11844367b743587203e3ffab2a956d23b \
-            controlwire-windows-x64.zip 951d23831399662233fe57181cf17fd0f295ae835a7b78c18263e1339ee5cb08
-          package 17758806682 c7c2d3a91e24567dfe63283b00fcb4e500d24d1be4aa42b72fb192f6eef56966 \
-            controlwire-linux-x64.tar.gz 6ad37b367b9355cb9fa82f4482732e8393b31e8b1ac22c9d091cb7869c98029e
+          package 17861937567 607f827829c00b7118b0f138a412341005ef59dfd639783e0b1910a5087f6634 \
+            controlwire-macos.zip 57dc72538ca03cee34fbc73266b3fea4e5c71f5889b0f8f5e5b45cd7ee5ff105
+          package 17861118059 941da6a3f46ce470c6681e507086b9233fd64c0e84e77682315aa1e6299db555 \
+            controlwire-windows-x64.zip d9ed63cb020cac0cf4fe2130886d5ee93d713a31b9de6407b63fd99b6fd75528
+          package 17860204522 e10cb592b7596316338aeeb0b9adafad33fde2815f611154f1f598edb973a883 \
+            controlwire-linux-x64.tar.gz 46e6cdb513e697a1dc2ab2c5b4fb9b24c793e61f21adc37488b896d4c8dadf65
+
+          # Omit upstream public test keys/certificates from the two Qt source
+          # archives only. Leave signed bundles, symlinks and binaries intact.
+          export TZ=UTC
+          for version in 6.8.3 6.11.1; do
+            stem=qtwebsockets-everywhere-src-$version
+            src=$stem.tar.xz
+            unzip -p controlwire-macos.zip "$src" | xz -dc > "$stem.tar"
+            tar --delete -f "$stem.tar" --wildcards "*.cert" "*.key"
+            xz -6 -T1 "$stem.tar"
+            chmod 644 "$src"
+            touch -t 200001010000 "$src"
+            for file in controlwire-macos.zip controlwire-windows-x64.zip; do
+              zip -qd "$file" "$src"
+              zip -0Xq "$file" "$src"
+            done
+          done
+          cat > SHA256SUMS.txt <<'EOF'
+          1a6bd0749f5bd1ee1b58e76e1ab89b1ba3ad66be77eafa056cac23b74b8dd37e  controlwire-macos.zip
+          85f9a8c5e5ed07d22c34f1b10c57fbade4216dc5578cdd56e0a4625521e2a422  controlwire-windows-x64.zip
+          46e6cdb513e697a1dc2ab2c5b4fb9b24c793e61f21adc37488b896d4c8dadf65  controlwire-linux-x64.tar.gz
+          EOF
           sha256sum --check SHA256SUMS.txt
 
-      - name: Attach verified assets to the existing draft and publish as a prerelease
+      - name: Attach verified assets to the existing draft and publish v0.1.1
         shell: bash
         run: |
           set -euo pipefail
@@ -53,10 +76,12 @@ jobs:
           release="$repo/releases/$DRAFT"
           check_draft() {
             gh api "$release" > draft.json
-            jq -e '.draft and .prerelease and .tag_name == "v0.1.0"
-              and .target_commitish == env.TARGET' draft.json
-            gh api "$repo/git/matching-refs/tags/v0.1.0" |
-              jq -e 'all(.[]; .ref != "refs/tags/v0.1.0")'
+            jq -e '.draft and .prerelease == false and .tag_name == "v0.1.1"
+              and .name == "ControlWire v0.1.1" and .target_commitish == env.TARGET' draft.json
+            jq -j '.body' draft.json > notes.md
+            echo "b58d1badcc919101335df2228a33a00ac911d542856b942171f3d9a0a5815185  notes.md" | sha256sum --check -
+            gh api "$repo/git/matching-refs/tags/v0.1.1" |
+              jq -e 'all(.[]; .ref != "refs/tags/v0.1.1")'
           }
           check_draft
           files=(controlwire-macos.zip controlwire-windows-x64.zip controlwire-linux-x64.tar.gz SHA256SUMS.txt)
@@ -75,5 +100,5 @@ jobs:
             jq -e --arg name "$file" --arg digest "sha256:$hash" \
               'any(.assets[]; .name == $name and .state == "uploaded" and .digest == $digest)' draft.json
           done
-          gh api --method PATCH "$release" -F draft=false -F prerelease=true -f make_latest=false |
-            jq -e 'select(.draft == false and .prerelease) | .html_url'
+          gh api --method PATCH "$release" -F draft=false -F prerelease=false -f make_latest=true |
+            jq -e 'select(.draft == false and .prerelease == false) | .html_url'
