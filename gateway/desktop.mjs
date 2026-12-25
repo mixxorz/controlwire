@@ -36,22 +36,33 @@ function openssl(...args) {
   execFileSync("openssl", args, { cwd: scratch, stdio: "ignore" });
 }
 function selfSigned(id) {
+  // Do not inherit machine-specific openssl.cnf extensions. Duplicate
+  // basicConstraints from the system profile invalidate certificates.
+  writeFileSync(
+    join(scratch, "loopback.cnf"),
+    `[req]
+distinguished_name=dn
+prompt=no
+x509_extensions=local
+[dn]
+CN=127.0.0.1
+[local]
+basicConstraints=critical,CA:TRUE
+subjectAltName=IP:127.0.0.1,DNS:localhost
+extendedKeyUsage=serverAuth
+subjectKeyIdentifier=hash
+`,
+  );
   openssl(
     "req",
     "-x509",
     "-newkey",
     "rsa:2048",
     "-nodes",
-    "-subj",
-    "/CN=127.0.0.1",
+    "-config",
+    "loopback.cnf",
     "-days",
     "1",
-    "-addext",
-    "basicConstraints=critical,CA:TRUE",
-    "-addext",
-    "subjectAltName=IP:127.0.0.1,DNS:localhost",
-    "-addext",
-    "extendedKeyUsage=serverAuth",
     "-sha256",
     "-keyout",
     id + ".key",
