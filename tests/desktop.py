@@ -74,7 +74,7 @@ with TemporaryDirectory() as tmp:
     else:
         run("7z", "x", "controlwire-windows-x64.zip", "-o" + str(plugin))
     for tag, spec in reversed(packages.items()):
-        for suffix, digest in spec.items():
+        for suffix, digest in sorted(spec.items(), reverse=True):
             if not suffix.startswith("macOS" if mac else "Windows"):
                 continue
             name = f"OBS-Studio-{tag}-{suffix}"
@@ -96,9 +96,13 @@ with TemporaryDirectory() as tmp:
                         arch = "arm64" if "Apple" in name else "x86_64"
                         check(base, plugin, spec["qt"], arch)
                         if tag in ("31.1.0", "33.0.3"):
-                            frontend(base, arch)
+                            # Launch from disk like a normal installation. Rosetta
+                            # and browser helpers can retain an open DMG.
+                            run("ditto", mount / "OBS.app", base / "OBS.app")
                     finally:
                         run("hdiutil", "detach", mount)
+                    if tag in ("31.1.0", "33.0.3"):
+                        frontend(base, arch)
                 else:
                     run("7z", "x", archive, "-o" + str(base))
                     check(base / "bin/64bit", plugin, spec["qt"], "x86_64")

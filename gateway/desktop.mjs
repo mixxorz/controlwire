@@ -29,7 +29,7 @@ const root = mac
   : join(base, "config/obs-studio");
 const exe = join(
   base,
-  mac ? "mount/OBS.app/Contents/MacOS/OBS" : "bin/64bit/obs64.exe",
+  mac ? "OBS.app/Contents/MacOS/OBS" : "bin/64bit/obs64.exe",
 );
 const scratch = mkdtempSync(join(tmpdir(), "controlwire-"));
 function openssl(...args) {
@@ -102,8 +102,8 @@ function logs() {
     return log;
   }
 }
-async function until(predicate, label) {
-  for (let n = 0; n < 180; n++) {
+async function until(predicate, label, seconds = 45) {
+  for (let n = 0; n < seconds * 4; n++) {
     if (obs.exitCode !== null || obs.signalCode)
       throw Error("OBS exited " + obs.exitCode);
     if (await predicate()) return;
@@ -223,6 +223,7 @@ try {
   await until(
     () => logs().includes("[ControlWire] TLS certificate validation failed"),
     "untrusted TLS rejection",
+    150,
   );
   assert.equal(leaked, false);
   assert.equal((await api("status"))[1].online, false);
@@ -265,12 +266,31 @@ try {
       logs().includes("Rosetta translation used: " + (arch === "x86_64")),
     );
 } catch (e) {
+  // Limit startup diagnostics to framework names from the disposable OBS process.
+  if (mac && obs?.pid && obs.exitCode === null) {
+    try {
+      const sample = join(scratch, "startup.txt");
+      execFileSync("sample", [String(obs.pid), "1", "10", "-file", sample], {
+        timeout: 5000,
+        stdio: "ignore",
+      });
+      const frames = [
+        ...readFileSync(sample, "utf8").matchAll(/\(in ([a-zA-Z0-9_. -]+)\)/g),
+      ];
+      console.error(
+        "Startup modules",
+        [...new Set(frames.map((m) => m[1]))].slice(0, 35),
+      );
+    } catch {
+      /* OBS may already have exited. */
+    }
+  }
   console.error(
     logs()
       .split("\n")
       .filter(
         (l) =>
-          /ControlWire|CW test|error:|Qt Version|Rosetta|OpenGL|D3D11|obs-websocket|TLS|failed|OBS Studio/i.test(
+          /ControlWire|CW test|error:|Qt Version|Rosetta|OpenGL|D3D11|obs-browser|obs-websocket|Camera|capture|[Vv]irtual|not supported|TLS|failed|OBS Studio/i.test(
             l,
           ) && !/authorization|bearer|token|credential|password/i.test(l),
       )
