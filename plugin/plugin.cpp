@@ -21,6 +21,7 @@
 #include <QRegularExpression>
 #include <QTimer>
 #include <QSslSocket>
+#include <QSslConfiguration>
 #include <QWebSocket>
 #include <memory>
 
@@ -347,6 +348,11 @@ class Panel final : public QDialog {
             failure = "TLS unavailable - reinstall the complete plugin";
             reconnect();
             return;
+        }
+        if (url.scheme() == "wss") {
+            auto tls = QSslConfiguration::defaultConfiguration();
+            tls.setPeerVerifyMode(QSslSocket::VerifyPeer);
+            socket.setSslConfiguration(tls);
         }
         url.setPath("/v1/devices/" + config["device"].toString() + "/connect");
         QNetworkRequest req(url);

@@ -43,11 +43,16 @@ function selfSigned(id) {
     "rsa:2048",
     "-nodes",
     "-subj",
-    "/CN=" + id,
+    "/CN=127.0.0.1",
     "-days",
     "1",
     "-addext",
     "basicConstraints=critical,CA:TRUE",
+    "-addext",
+    "subjectAltName=IP:127.0.0.1,DNS:localhost",
+    "-addext",
+    "extendedKeyUsage=serverAuth",
+    "-sha256",
     "-keyout",
     id + ".key",
     "-out",
@@ -101,50 +106,20 @@ mkdirSync(root, { mode: 0o700 });
 try {
   selfSigned("controlwire-ca");
   selfSigned("untrusted");
-  openssl(
-    "req",
-    "-new",
-    "-newkey",
-    "rsa:2048",
-    "-nodes",
-    "-subj",
-    "/CN=localhost",
-    "-keyout",
-    "server.key",
-    "-out",
-    "server.csr",
-  );
-  writeFileSync(
-    join(scratch, "extensions"),
-    "basicConstraints=CA:FALSE\nsubjectAltName=IP:127.0.0.1,DNS:localhost\nextendedKeyUsage=serverAuth\nkeyUsage=digitalSignature,keyEncipherment\n",
-  );
-  openssl(
-    "x509",
-    "-req",
-    "-in",
-    "server.csr",
-    "-CA",
-    "controlwire-ca.pem",
-    "-CAkey",
-    "controlwire-ca.key",
-    "-CAcreateserial",
-    "-days",
-    "1",
-    "-extfile",
-    "extensions",
-    "-out",
-    "server.pem",
-  );
   setDefaultCACertificates([read("controlwire-ca.pem")]);
   const gateway = await fixture({
     https: true,
-    httpsCert: read("server.pem"),
-    httpsKey: read("server.key"),
+    httpsCert: read("controlwire-ca.pem"),
+    httpsKey: read("controlwire-ca.key"),
   });
   mf = gateway.mf;
   const { api, tokens, origin } = gateway;
   assert.match(origin, /^https:\/\/127\.0\.0\.1:/);
   const goodPort = Number(new URL(origin).port);
+  const [before, status] = await api("status");
+  assert.equal(before, 200);
+  assert.equal(status.online, false);
+  console.log(version, arch, "Trusted HTTPS gateway ready, device offline");
   bad = createServer(
     { cert: read("untrusted.pem"), key: read("untrusted.key") },
     (s) => {
