@@ -36,6 +36,9 @@ def check(host, plugin, version, arch):
             ).strip().removesuffix(".0")
         binary = plugin / "obs-plugins/64bit/controlwire.dll"
         runtime = binary.parent / "controlwire" / version
+        core = (runtime / "controlwire-core.dll").read_bytes().lower()
+        if b"controlwiresockets.dll" not in core or b"qt6websockets.dll" in core:
+            raise RuntimeError("Core must import the private DLL name")
         actual = file_version(qt)
         bundled = file_version(runtime / "ControlWireSockets.dll")
         exe = host / probe.name
