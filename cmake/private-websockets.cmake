@@ -4,7 +4,6 @@ get_target_property(configs Qt6::WebSockets IMPORTED_CONFIGURATIONS)
 foreach(config IN LISTS configs)
   if(config MATCHES "^(RELEASE|RELWITHDEBINFO)$")
     get_target_property(qt_ws Qt6::WebSockets IMPORTED_LOCATION_${config})
-    set(qt_config "${config}")
     break()
   endif()
 endforeach()
@@ -25,4 +24,8 @@ foreach(symbol IN LISTS symbols)
 endforeach()
 execute_process(COMMAND "${CMAKE_AR}" /nologo /machine:x64 "/def:${def}" "/out:${lib}"
   COMMAND_ERROR_IS_FATAL ANY)
-set_property(TARGET Qt6::WebSockets PROPERTY IMPORTED_IMPLIB_${qt_config} "${lib}")
+# Use the SDK headers but link only the private import library, regardless
+# of Qt's mapping between Release and RelWithDebInfo configurations.
+target_include_directories(controlwire-core PRIVATE "$<TARGET_PROPERTY:Qt6::WebSockets,INTERFACE_INCLUDE_DIRECTORIES>")
+target_compile_definitions(controlwire-core PRIVATE QT_WEBSOCKETS_LIB)
+target_link_libraries(controlwire-core PRIVATE Qt6::Network "${lib}")
