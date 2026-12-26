@@ -6,6 +6,7 @@
 #include <QScopedValueRollback>
 
 #include <QAction>
+#include <QBoxLayout>
 #include <QDialog>
 #include <QDir>
 #include <QFile>
@@ -76,8 +77,9 @@ class Panel final : public QDialog {
     Object config;
     std::unique_ptr<Tasks> tasks;
     QLineEdit origin, device, token;
-    QLabel status, notice;
+    QLabel status, notice, armState;
     QListWidget list;
+    QLabel empty; // Child of the list viewport, destroyed before the list.
     QPushButton safety;
     Object shown;
     bool waiting = false;
@@ -86,35 +88,67 @@ class Panel final : public QDialog {
   public:
     Panel(QWidget *parent) : QDialog(parent) {
         setWindowTitle("ControlWire");
-        resize(590, 440);
-        auto form = new QFormLayout(this);
-        form->addRow(new QLabel("<b>ControlWire</b> &nbsp; Remote Control for OBS Studio"));
-        status.setText("Waiting for the built-in obs-websocket API (v3)");
-        form->addRow(&status);
+        resize(560, 504);
+        auto layout = new QVBoxLayout(this);
+        layout->setContentsMargins(18, 16, 18, 16);
+        layout->setSpacing(10);
+        layout->addWidget(new QLabel("<big><b>ControlWire</b></big> &nbsp; Remote Control for OBS Studio"));
+
+        auto form = new QFormLayout;
+        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        form->setHorizontalSpacing(16);
+        form->setVerticalSpacing(8);
         origin.setPlaceholderText("wss://controlwire.example.workers.dev");
         token.setEchoMode(QLineEdit::Password);
         form->addRow("Gateway", &origin);
         form->addRow("Device ID", &device);
         form->addRow("Device token", &token);
+        layout->addLayout(form);
+
+        auto connection = new QHBoxLayout;
+        status.setWordWrap(true);
+        status.setText("Waiting for the built-in obs-websocket API (v3)");
+        connection->addWidget(&status, 1);
         auto save = new QPushButton("Save and connect");
-        form->addRow(save);
-        form->addRow(new QLabel("<b>Scheduled Tasks</b> &nbsp; Next occurrence in UTC"));
-        form->addRow(&list);
+        connection->addWidget(save);
+        layout->addLayout(connection);
+
+        layout->addSpacing(4);
+        auto heading = new QHBoxLayout;
+        heading->addWidget(new QLabel("<b>Scheduled Tasks</b> &nbsp; Next run in UTC"), 1);
         auto cancel = new QPushButton("Cancel selected task permanently");
-        form->addRow(cancel);
-        form->addRow(&safety);
-        form->addRow(&notice);
+        heading->addWidget(cancel);
+        layout->addLayout(heading);
+
+        list.setSpacing(3);
+        auto placeholder = new QVBoxLayout(list.viewport());
+        empty.setAlignment(Qt::AlignCenter);
+        empty.setWordWrap(true);
+        empty.setText("Waiting for OBS…");
+        placeholder->addWidget(&empty);
+        layout->addWidget(&list, 1);
+        auto controls = new QHBoxLayout;
+        controls->addWidget(&armState, 1);
+        controls->addWidget(&safety);
+        layout->addLayout(controls);
+        layout->addWidget(&notice);
         notice.setWordWrap(true);
+        notice.hide();
+        connect(&list, &QListWidget::itemSelectionChanged, cancel,
+                [this, cancel] { cancel->setEnabled(!list.selectedItems().isEmpty()); });
         safety.setEnabled(false);
         cancel->setEnabled(false);
         save->setEnabled(false);
         auto path = obs_module_config_path("");
-        if (!path)
+        if (!path) {
+            setNotice("Cannot locate plugin storage");
             return;
+        }
         dir = QDir(QString::fromUtf8(path));
         bfree(path);
         if (!dir.mkpath(".")) {
-            notice.setText("Cannot create plugin storage");
+            setNotice("Cannot create plugin storage");
             return;
         }
         QFile file(dir.filePath("device.json"));
@@ -129,15 +163,15 @@ class Panel final : public QDialog {
                         {"device", device.text().trimmed()},
                         {"token", token.text().trimmed()}};
             if (!validConfig(next)) {
-                notice.setText("Check the WSS origin, device ID and device credential.");
+                setNotice("Check the WSS origin, device ID and device credential.");
                 return;
             }
             if (!saveJson(dir.filePath("device.json"), next)) {
-                notice.setText("Could not save credentials.");
+                setNotice("Could not save credentials.");
                 return;
             }
             config = next;
-            notice.clear();
+            setNotice({});
             socket.abort();
             retry.stop();
             backoff = 1;
@@ -157,7 +191,7 @@ class Panel final : public QDialog {
             auto response = tasks->handle({{"role", "operator"}, {"op", "delete"}, {"id", id}},
                                           QDateTime::currentDateTimeUtc());
             if (response.status != 200)
-                notice.setText("Could not cancel. Disarm and check local state.");
+                setNotice("Could not cancel. Disarm and check local state.");
             refresh();
         });
         retry.setSingleShot(true);
@@ -189,7 +223,7 @@ class Panel final : public QDialog {
             heartbeat.start(30000);
             lastLogged.clear();
             blog(LOG_INFO, "[ControlWire] Gateway connected");
-            status.setText("Connected");
+            status.setText("<b>Connected</b>");
         });
         connect(&socket, &QWebSocket::disconnected, this, &Panel::reconnect);
         connect(&socket, &QWebSocket::sslErrors, this, [this](const QList<QSslError> &errors) {
@@ -226,7 +260,7 @@ class Panel final : public QDialog {
             socket.sendTextMessage(QString::fromUtf8(bytes));
             refresh();
         });
-        connect(&clock, &QTimer::timeout, this, [this, save, cancel] {
+        connect(&clock, &QTimer::timeout, this, [this, save] {
             if (!tasks) {
                 clock.setInterval(2000);
                 if (obs_websocket_get_api_version() < 3)
@@ -250,7 +284,6 @@ class Panel final : public QDialog {
                     });
                 blog(LOG_INFO, "[ControlWire] In-process API ready (%d requests)", int(names.size()));
                 save->setEnabled(true);
-                cancel->setEnabled(true);
                 dial();
             }
             checkOverride();
@@ -265,10 +298,14 @@ class Panel final : public QDialog {
     }
 
   private:
+    void setNotice(const QString &text) {
+        notice.setText(text);
+        notice.setVisible(!text.isEmpty());
+    }
     void checkOverride() {
         if (guard.consume() && tasks->armed()) {
             tasks->arm(false);
-            notice.setText(
+            setNotice(
                 "A watched input was muted outside a sequence. Review pending unmutes before rearming.");
         }
     }
@@ -276,10 +313,15 @@ class Panel final : public QDialog {
         checkOverride();
         guard.sync(tasks->armed() ? tasks->entries() : Object{});
         safety.setEnabled(tasks->healthy());
-        safety.setText(!tasks->healthy() ? "Disarmed • Storage unavailable"
+        armState.setText(tasks->armed() ? "<b>Armed</b>" : "<b>Disarmed</b>");
+        safety.setText(!tasks->healthy() ? "Storage unavailable"
                        : tasks->armed()  ? "Disarm schedules and remote changes"
-                                         : "Disarmed • Arm schedules and remote changes");
+                                         : "Arm schedules and remote changes");
         auto items = tasks->entries();
+        empty.setText(tasks->healthy()
+                          ? "<b>No scheduled tasks</b><br>Tasks created through the API will appear here."
+                          : "Task storage unavailable");
+        empty.setVisible(items.isEmpty());
         if (shown == items)
             return;
         shown = items;
@@ -295,15 +337,16 @@ class Panel final : public QDialog {
                     desc = (data["inputMuted"].toBool() ? QString("Mute ") : QString("Unmute ")) +
                            data["inputName"].toString(data["inputUuid"].toString());
                 if (desc == "SetCurrentProgramScene")
-                    desc += " " + data["sceneName"].toString();
+                    desc = "Switch to " + data["sceneName"].toString(data["sceneUuid"].toString());
                 names << desc;
             }
             auto hist = task["history"].toArray();
             auto last =
                 hist.isEmpty() ? QString() : " • Last: " + hist.last().toObject()["result"].toString();
-            auto line = key + " • " +
-                        (task["enabled"].toBool() ? task["next"].toString() : QString("Disabled")) + last +
-                        "\n" + names.join(" → ");
+            auto next = QDateTime::fromString(task["next"].toString(), Qt::ISODate);
+            auto when = task["enabled"].toBool() ? next.toUTC().toString("d MMM yyyy, HH:mm:ss")
+                                                 : QString("Disabled");
+            auto line = key + " • " + when + last + "\n" + names.join(" → ");
             auto item = new QListWidgetItem(line, &list);
             item->setData(Qt::UserRole, key);
         }
@@ -331,13 +374,16 @@ class Panel final : public QDialog {
             blog(LOG_WARNING, "[ControlWire] %s. Retrying.", qPrintable(failure));
             lastLogged = failure;
         }
-        status.setText(failure + " • Retrying");
+        const auto hint = failure.startsWith("Gateway disconnected")
+                              ? QString("Check the gateway address and network.")
+                              : failure.toHtmlEscaped();
+        status.setText("<b>Disconnected • Retrying</b><br>" + hint);
         retry.start(backoff * 1000 + int(QRandomGenerator::global()->bounded(1000)));
         backoff = qMin(60, backoff * 2);
     }
     void dial() {
         if (!validConfig(config)) {
-            status.setText("Not paired");
+            status.setText("<b>Not paired</b>");
             return;
         }
         if (socket.state() != QAbstractSocket::UnconnectedState)
@@ -358,7 +404,7 @@ class Panel final : public QDialog {
         QNetworkRequest req(url);
         req.setRawHeader("User-Agent", "ControlWire/0.1.0");
         req.setRawHeader("Authorization", "Bearer " + config["token"].toString().toUtf8());
-        status.setText("Connecting…");
+        status.setText("<b>Connecting…</b>");
         watchdog.start(12000);
         socket.open(req);
     }
