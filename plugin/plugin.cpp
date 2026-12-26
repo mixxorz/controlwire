@@ -111,6 +111,11 @@ class Panel final : public QDialog {
         status.setText("Waiting for the built-in obs-websocket API (v3)");
         connection->addWidget(&status, 1);
         auto save = new QPushButton("Save and connect");
+        // Return submits pairing fields only. A focused task must never
+        // trigger cancellation or change the armed state via a dialog default.
+        save->setAutoDefault(false);
+        for (auto field : {&origin, &device, &token})
+            connect(field, &QLineEdit::returnPressed, save, &QPushButton::click);
         connection->addWidget(save);
         layout->addLayout(connection);
 
@@ -118,6 +123,7 @@ class Panel final : public QDialog {
         auto heading = new QHBoxLayout;
         heading->addWidget(new QLabel("<b>Scheduled Tasks</b> &nbsp; Next run in UTC"), 1);
         auto cancel = new QPushButton("Cancel selected task permanently");
+        cancel->setAutoDefault(false);
         heading->addWidget(cancel);
         layout->addLayout(heading);
 
@@ -130,6 +136,7 @@ class Panel final : public QDialog {
         layout->addWidget(&list, 1);
         auto controls = new QHBoxLayout;
         controls->addWidget(&armState, 1);
+        safety.setAutoDefault(false);
         controls->addWidget(&safety);
         layout->addLayout(controls);
         layout->addWidget(&notice);
@@ -342,11 +349,11 @@ class Panel final : public QDialog {
             }
             auto hist = task["history"].toArray();
             auto last =
-                hist.isEmpty() ? QString() : " • Last: " + hist.last().toObject()["result"].toString();
+                hist.isEmpty() ? QString() : "   Last: " + hist.last().toObject()["result"].toString();
             auto next = QDateTime::fromString(task["next"].toString(), Qt::ISODate);
             auto when = task["enabled"].toBool() ? next.toUTC().toString("d MMM yyyy, HH:mm:ss")
                                                  : QString("Disabled");
-            auto line = key + " • " + when + last + "\n" + names.join(" → ");
+            auto line = key + "  —  " + when + last + "\n" + names.join(" → ");
             auto item = new QListWidgetItem(line, &list);
             item->setData(Qt::UserRole, key);
         }
@@ -377,7 +384,7 @@ class Panel final : public QDialog {
         const auto hint = failure.startsWith("Gateway disconnected")
                               ? QString("Check the gateway address and network.")
                               : failure.toHtmlEscaped();
-        status.setText("<b>Disconnected • Retrying</b><br>" + hint);
+        status.setText("<b>Disconnected. Retrying…</b><br>" + hint);
         retry.start(backoff * 1000 + int(QRandomGenerator::global()->bounded(1000)));
         backoff = qMin(60, backoff * 2);
     }
