@@ -1,7 +1,7 @@
-name: Publish ControlWire v0.1.1
+name: Publish ControlWire v0.1.2
 on: workflow_dispatch
 permissions: {}
-concurrency: controlwire-release-v0.1.1
+concurrency: controlwire-release-v0.1.2
 
 jobs:
   release:
@@ -13,22 +13,22 @@ jobs:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
-      TARGET: 3ff971b29cfd467ec9a539a5c4a2d26af9f24d90
-      DRAFT: "497576128"
+      TARGET: b00d8de44d195dc1141973143b429decf66c40e5
+      DRAFT: "497901914"
     steps:
-      # No checkout or artifact execution. PR #3 and its main merge have identical trees.
-      - name: Verify main CI and recover the exact packages tested in PR 3
+      # No checkout or artifact execution. PR #5 and its main merge have identical trees.
+      - name: Verify main CI and recover the exact packages tested in PR 5
         shell: bash
         run: |
           set -euo pipefail
           repo="repos/$GITHUB_REPOSITORY"
-          gh api "$repo/actions/runs/51824734668" | jq -e '
+          gh api "$repo/actions/runs/51875268261" | jq -e '
             .event == "push" and .head_branch == "main" and .head_sha == env.TARGET
             and .path == ".github/workflows/ci.yml" and .conclusion == "success"'
-          gh api "$repo/actions/runs/51818655498" | jq -e '
+          gh api "$repo/actions/runs/51873862357" | jq -e '
             .head_repository.full_name == env.GITHUB_REPOSITORY and .conclusion == "success"
             and .path == ".github/workflows/ci.yml" and .event == "pull_request"
-            and .head_sha == "5a97a0e23b80c0875ea1fe7cca2cee74df85db85"'
+            and .head_sha == "04d5a094c270c76ebe22f99c729454e9d42ed311"'
 
           # Pin both the GitHub artifact archive and the enclosed release file.
           package() {
@@ -38,12 +38,12 @@ jobs:
             unzip -p "$id.zip" "$file" > "$file"
             echo "$package_sha  $file" | sha256sum --check -
           }
-          package 17861937567 607f827829c00b7118b0f138a412341005ef59dfd639783e0b1910a5087f6634 \
-            controlwire-macos.zip 57dc72538ca03cee34fbc73266b3fea4e5c71f5889b0f8f5e5b45cd7ee5ff105
-          package 17861118059 941da6a3f46ce470c6681e507086b9233fd64c0e84e77682315aa1e6299db555 \
-            controlwire-windows-x64.zip d9ed63cb020cac0cf4fe2130886d5ee93d713a31b9de6407b63fd99b6fd75528
-          package 17860204522 e10cb592b7596316338aeeb0b9adafad33fde2815f611154f1f598edb973a883 \
-            controlwire-linux-x64.tar.gz 46e6cdb513e697a1dc2ab2c5b4fb9b24c793e61f21adc37488b896d4c8dadf65
+          package 17882782239 87f7006302c8f411ab9c4b950de1fdc092ee527ca6666b774231afc2aba96a9c \
+            controlwire-macos.zip 0bcf905c53505354782483b3a1055a4a76a8b36849a49127cd4bdeca93563973
+          package 17883126401 919b2bf5320227323ac5c5522f4a616509a565f3e8876cad2d6e539cc25f918f \
+            controlwire-windows-x64.zip 6cf2cabb0c6b76637bdc56efd212172861fba81efeaa06f344df9b296dcee437
+          package 17882588551 5183d121de9f8f1cd98680211cc50a5c12fb37591026f84e96e3a62f012d9964 \
+            controlwire-linux-x64.tar.gz ef7d88583ce9a756737a213991f89ac927f876cd83f56aeab61ac511d6cab396
 
           # Omit upstream public test keys/certificates from the two Qt source
           # archives only. Leave signed bundles, symlinks and binaries intact.
@@ -62,13 +62,13 @@ jobs:
             done
           done
           cat > SHA256SUMS.txt <<'EOF'
-          1a6bd0749f5bd1ee1b58e76e1ab89b1ba3ad66be77eafa056cac23b74b8dd37e  controlwire-macos.zip
-          85f9a8c5e5ed07d22c34f1b10c57fbade4216dc5578cdd56e0a4625521e2a422  controlwire-windows-x64.zip
-          46e6cdb513e697a1dc2ab2c5b4fb9b24c793e61f21adc37488b896d4c8dadf65  controlwire-linux-x64.tar.gz
+          6d9b4d1061f02d2b16436ac74e10ea994915ac2ae0ef5248b3db08ca846ed6d2  controlwire-macos.zip
+          03c6378140205f0d6b1f09984f807efd8c270aa5c229a177332387cfe40f5f7c  controlwire-windows-x64.zip
+          ef7d88583ce9a756737a213991f89ac927f876cd83f56aeab61ac511d6cab396  controlwire-linux-x64.tar.gz
           EOF
           sha256sum --check SHA256SUMS.txt
 
-      - name: Attach verified assets to the existing draft and publish v0.1.1
+      - name: Attach verified assets to the existing draft and publish v0.1.2
         shell: bash
         run: |
           set -euo pipefail
@@ -76,12 +76,12 @@ jobs:
           release="$repo/releases/$DRAFT"
           check_draft() {
             gh api "$release" > draft.json
-            jq -e '.draft and .prerelease == false and .tag_name == "v0.1.1"
-              and .name == "ControlWire v0.1.1" and .target_commitish == env.TARGET' draft.json
+            jq -e '.draft and .prerelease == false and .tag_name == "v0.1.2"
+              and .name == "ControlWire v0.1.2" and .target_commitish == env.TARGET' draft.json
             jq -j '.body' draft.json > notes.md
-            echo "b58d1badcc919101335df2228a33a00ac911d542856b942171f3d9a0a5815185  notes.md" | sha256sum --check -
-            gh api "$repo/git/matching-refs/tags/v0.1.1" |
-              jq -e 'all(.[]; .ref != "refs/tags/v0.1.1")'
+            echo "3e3897a141e7b9e8c4ed31f97532789c1d42d6854007e481601f0123336e07c4  notes.md" | sha256sum --check -
+            gh api "$repo/git/matching-refs/tags/v0.1.2" |
+              jq -e 'all(.[]; .ref != "refs/tags/v0.1.2")'
           }
           check_draft
           files=(controlwire-macos.zip controlwire-windows-x64.zip controlwire-linux-x64.tar.gz SHA256SUMS.txt)
