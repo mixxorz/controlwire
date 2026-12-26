@@ -220,6 +220,14 @@ try {
   );
   for (const s of [obs.stdout, obs.stderr])
     s.on("data", (chunk) => (log += chunk));
+  // Cold Rosetta translation of OBS's browser module can take over two
+  // minutes before ControlWire starts. Time startup separately from TLS.
+  if (mac && arch === "x86_64")
+    await until(
+      () => logs().includes("[ControlWire] In-process API ready"),
+      "OBS startup under Rosetta",
+      220,
+    );
   await until(
     () => logs().includes("[ControlWire] TLS certificate validation failed"),
     "untrusted TLS rejection",

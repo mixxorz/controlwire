@@ -3,6 +3,8 @@
 #include <obs-module.h>
 #include <obs-frontend-api.h>
 #include <QAction>
+#include <QApplication>
+#include <QKeyEvent>
 #include <QLineEdit>
 #include <QDialog>
 #include <QListWidget>
@@ -12,6 +14,34 @@
 #include <QTimer>
 
 OBS_DECLARE_MODULE()
+
+// Run with a selected task and both safety states. Leave the device
+// token blank during the check so submitting the form cannot reconnect.
+static void checkReturn(QDialog *dialog, QListWidget *list, const QList<QLineEdit *> &fields) {
+    QObject scope;
+    int saves = 0;
+    for (auto button : dialog->findChildren<QPushButton *>())
+        QObject::connect(button, &QPushButton::clicked, &scope, [button, &saves] {
+            if (button->text() != "Save and connect")
+                qFatal("Return triggered a task or safety action");
+            ++saves;
+        });
+    auto press = [](QWidget *widget) {
+        widget->setFocus();
+        QKeyEvent key(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        QApplication::sendEvent(widget, &key);
+    };
+    auto token = fields.last()->text();
+    fields.last()->clear();
+    for (auto field : fields)
+        press(field);
+    fields.last()->setText(token);
+    if (saves != 3)
+        qFatal("Return did not submit the pairing fields");
+    press(list);
+    if (saves != 3 || list->selectedItems().isEmpty())
+        qFatal("Return in the task list changed pairing or selection");
+}
 
 static QTimer *timer;
 static void event(obs_frontend_event e, void *) {
@@ -52,17 +82,21 @@ static void event(obs_frontend_event e, void *) {
             auto cancel = list->findItems("cancel-cue ", Qt::MatchStartsWith);
             if (!cancel.isEmpty()) {
                 list->setCurrentItem(cancel.first());
+                checkReturn(dialog, list, fields);
                 for (auto button : dialog->findChildren<QPushButton *>())
                     if (button->text().startsWith("Cancel selected")) {
                         button->click();
                         return;
                     }
             }
-            if (list->findItems("panel-cue ", Qt::MatchStartsWith).isEmpty())
+            auto hold = list->findItems("panel-cue ", Qt::MatchStartsWith);
+            if (hold.isEmpty())
                 continue;
+            list->setCurrentItem(hold.first());
             for (auto button : dialog->findChildren<QPushButton *>())
                 if (button->text().startsWith("Disarm schedules")) {
                     button->click();
+                    checkReturn(dialog, list, fields);
                     timer->stop();
                     return;
                 }
