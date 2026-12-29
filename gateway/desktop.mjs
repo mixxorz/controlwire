@@ -11,6 +11,7 @@ import {
   rmSync,
   readdirSync,
   cpSync,
+  renameSync,
 } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { resolve, dirname, join } from "node:path";
@@ -108,7 +109,7 @@ function logs() {
 async function until(predicate, label, seconds = 45) {
   for (let n = 0; n < seconds * 4; n++) {
     if (obs && (obs.exitCode !== null || obs.signalCode))
-      throw Error("OBS exited " + obs.exitCode);
+      throw Error("OBS exited " + (obs.signalCode ?? obs.exitCode));
     if (await predicate()) return;
     await wait(250);
   }
@@ -312,6 +313,31 @@ try {
       logs().includes("Rosetta translation used: " + (arch === "x86_64")),
     );
 } catch (e) {
+  if (mac && obs?.signalCode) {
+    // Compare against vanilla OBS on the same disposable runner.
+    renameSync(join(root, "plugins"), join(scratch, "disabled"));
+    const baseline = spawn("/usr/bin/arch", ["-" + arch, exe,
+      "--multi", "--disable-updater", "--disable-shutdown-check",
+    ], { cwd: dirname(exe), stdio: "ignore" });
+    const timer = setTimeout(() => baseline.kill("SIGKILL"), 30000);
+    await once(baseline, "exit");
+    clearTimeout(timer);
+    console.error("Without external plugins", baseline.signalCode ?? baseline.exitCode);
+    await wait(6000);
+    for (const dir of [join(homedir(), "Library/Logs/DiagnosticReports"), "/Library/Logs/DiagnosticReports"]) {
+      try {
+        for (const file of readdirSync(dir).filter(f => /^OBS-.*[.]ips$/.test(f))) {
+          const data = readFileSync(join(dir, file), "utf8");
+          const report = JSON.parse(data.slice(data.indexOf("\n") + 1));
+          if (![obs.pid, baseline.pid].includes(report.pid)) continue;
+          console.error(report.pid === obs.pid ? "Installed" : "Vanilla", report.exception?.type);
+          for (const f of report.threads[report.faultingThread].frames.slice(0, 16)) {
+            console.error(report.usedImages[f.imageIndex]?.name, f.imageOffset, f.symbol?.slice(0, 90));
+          }
+        }
+      } catch { /* Reports may be unavailable on hosted runners. */ }
+    }
+  }
   // Limit startup diagnostics to framework names from the disposable OBS process.
   if (mac && obs?.pid && obs.exitCode === null) {
     try {
