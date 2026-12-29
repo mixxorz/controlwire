@@ -91,7 +91,9 @@ with TemporaryDirectory() as tmp:
     else:
         run("7z", "x", "controlwire-windows-x64.zip", "-o" + str(plugin))
     for tag, spec in reversed(packages.items()):
-        test_app = tag in ("31.1.0", "32.2.2", "33.0.3")
+        # On macos-15 even stock OBS 32.2.2 crashes on startup under Rosetta.
+        # Keep both 32.2.2 loader probes and exercise the 32.x GUI on 32.1.2.
+        test_app = tag in ("31.1.0", "32.1.2" if mac else "32.2.2", "33.0.3")
         for suffix, digest in sorted(spec.items()):
             if not suffix.startswith("macOS" if mac else "Windows"):
                 continue

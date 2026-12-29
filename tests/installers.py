@@ -24,6 +24,8 @@ if mac:
     system = Path("/Library/Application Support/obs-studio/plugins/controlwire.plugin")
     source = pkg / "controlwire.plugin"
 else:
+    import winreg
+
     setup = repo / f"ControlWire-{version}-Windows-x64.exe"
     shared = Path(os.environ["ProgramData"]) / "obs-studio/plugins/controlwire"
     legacy = shared / "bin/64bit"
@@ -31,6 +33,8 @@ else:
     manual = base / "obs-plugins/64bit"
     source = pkg / "obs-plugins/64bit"
     app = Path(os.environ["ProgramFiles"]) / "ControlWire"
+    uninstall_key = (r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
+                     r"\com.github.mixxorz.controlwire_is1")
 
 
 def run(*args, **kwargs):
@@ -53,6 +57,10 @@ def install():
         assert not (manual / "controlwire.dll").exists()
         assert not list((manual / "controlwire").rglob("*.dll"))
         assert list(shared.rglob("controlwire.dll")) == [target / "controlwire.dll"]
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, uninstall_key) as key:
+            assert winreg.QueryValueEx(key, "DisplayVersion")[0] == version
+            command = winreg.QueryValueEx(key, "UninstallString")[0].strip('"')
+            assert Path(command) == next(app.glob("unins*.exe"))
         legal = app
     for name in ("source.zip", "LICENSE", "THIRD_PARTY.md", "GPL-3.0.txt", "LGPL-3.0.txt",
                  "qtwebsockets-everywhere-src-6.8.3.tar.xz", "qtwebsockets-everywhere-src-6.11.1.tar.xz"):
@@ -70,6 +78,11 @@ def check_removed():
     # Check the loader, private libraries, support files and uninstaller.
     leftovers = list(shared.rglob("*.dll")) + [p for p in app.rglob("*") if p.is_file()]
     assert not leftovers, leftovers
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, uninstall_key):
+            raise AssertionError("Uninstall entry remains")
+    except FileNotFoundError:
+        pass
 
 
 def remove():
