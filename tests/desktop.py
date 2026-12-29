@@ -92,7 +92,7 @@ with TemporaryDirectory() as tmp:
         run("7z", "x", "controlwire-windows-x64.zip", "-o" + str(plugin))
     for tag, spec in reversed(packages.items()):
         test_app = tag in ("31.1.0", "32.2.2", "33.0.3")
-        for suffix, digest in sorted(spec.items(), reverse=True):
+        for suffix, digest in sorted(spec.items()):
             if not suffix.startswith("macOS" if mac else "Windows"):
                 continue
             name = f"OBS-Studio-{tag}-{suffix}"

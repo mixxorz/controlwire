@@ -1,4 +1,4 @@
-; Inno Setup 6. The selected OBS folder identifies the layout and any ZIP to migrate.
+; Inno Setup 7. The selected OBS folder identifies the layout and any ZIP to migrate.
 ; ProgramData is shared by non-portable installations. Never write into portable OBS.
 #define PluginRoot "{commonappdata}\obs-studio\plugins\controlwire"
 [Setup]
@@ -14,6 +14,7 @@ DefaultDirName={autopf}\ControlWire
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 PrivilegesRequired=admin
+SetupArchitecture=x64
 ArchitecturesAllowed=x64os
 ArchitecturesInstallIn64BitMode=x64os
 WizardStyle=modern
@@ -32,7 +33,7 @@ Source: "..\dist\LICENSE"; DestDir: "{app}"
 Source: "..\dist\*GPL-3.0.txt"; DestDir: "{app}"
 Source: "..\dist\THIRD_PARTY.md"; DestDir: "{app}"
 Source: "..\dist\source.zip"; DestDir: "{app}"
-Source: "..\dist\README.md"; DestDir: "{app}"
+Source: "..\dist\qtwebsockets-*.tar.xz"; DestDir: "{app}"
 
 [Dirs]
 Name: "{#PluginRoot}\data\locale"

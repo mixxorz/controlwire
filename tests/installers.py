@@ -54,7 +54,8 @@ def install():
         assert not list((manual / "controlwire").rglob("*.dll"))
         assert list(shared.rglob("controlwire.dll")) == [target / "controlwire.dll"]
         legal = app
-    for name in ("source.zip", "LICENSE", "THIRD_PARTY.md", "GPL-3.0.txt", "LGPL-3.0.txt"):
+    for name in ("source.zip", "LICENSE", "THIRD_PARTY.md", "GPL-3.0.txt", "LGPL-3.0.txt",
+                 "qtwebsockets-everywhere-src-6.8.3.tar.xz", "qtwebsockets-everywhere-src-6.11.1.tar.xz"):
         assert filecmp.cmp(legal / name, pkg / name, shallow=False), name
     for file in source.rglob("*"):
         dest = target / file.relative_to(source)
@@ -99,6 +100,10 @@ def rehearse():
             assert subprocess.run([setup, *flags, *args], timeout=30).returncode != 0
             assert not list(shared.rglob("*.dll"))
         marker.unlink()
+        for file in (setup, source / "controlwire.dll"):
+            pe = file.read_bytes()
+            offset = int.from_bytes(pe[60:64], "little")
+            assert pe[offset:offset+6] == b"PE\0\0\x64\x86", file  # AMD64
         actual = subprocess.check_output(
             ["pwsh", "-NoProfile", "-Command",
              f"(Get-Item -LiteralPath '{setup}').VersionInfo.FileVersionRaw.ToString()"], text=True
