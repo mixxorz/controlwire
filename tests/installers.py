@@ -6,6 +6,7 @@ import plistlib
 import shutil
 import subprocess
 import sys
+import time
 
 assert os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
 assert os.environ.get("GITHUB_ACTIONS") == "true"
@@ -63,6 +64,13 @@ def install():
             assert filecmp.cmp(file, dest, shallow=False), dest
 
 
+def check_removed():
+    # Inno may retain empty directories, especially after a reinstall.
+    # Check the loader, private libraries, support files and uninstaller.
+    leftovers = list(shared.rglob("*.dll")) + [p for p in app.rglob("*") if p.is_file()]
+    assert not leftovers, leftovers
+
+
 def remove():
     if mac:
         shutil.rmtree(target)  # documented removal of the single bundle
@@ -70,8 +78,11 @@ def remove():
     else:
         uninstaller, = app.glob("unins*.exe")
         run(uninstaller, *flags)
-        assert not list(shared.rglob("*.dll"))
-        assert not (app / "source.zip").exists()
+        for _ in range(50):
+            if not uninstaller.exists():
+                break
+            time.sleep(0.1)
+        check_removed()
 
 
 def rehearse():
@@ -80,7 +91,7 @@ def rehearse():
     if mac:
         assert not target.exists() and not system.exists()
     else:
-        assert not app.exists() and not list(shared.rglob("*.dll"))
+        check_removed()
         marker = base / "portable_mode.txt"
         marker.touch()
         for path in (base, base / "absent", None):
