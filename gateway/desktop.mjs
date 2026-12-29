@@ -21,12 +21,15 @@ import { fixture } from "./fixture.mjs";
 
 assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted");
 assert.equal(process.env.GITHUB_ACTIONS, "true");
-const [base, pkg, version, arch] = process.argv.slice(2);
+const [base, pkg, version, arch, mode] = process.argv.slice(2);
+const installed = mode === "installed";
 const mac = process.platform === "darwin";
 const host = "127.0.0.1";
 const root = mac
   ? join(homedir(), "Library/Application Support/obs-studio")
-  : join(base, "config/obs-studio");
+  : installed
+    ? join(process.env.APPDATA, "obs-studio")
+    : join(base, "config/obs-studio");
 const exe = join(
   base,
   mac ? "OBS.app/Contents/MacOS/OBS" : "bin/64bit/obs64.exe",
@@ -115,6 +118,15 @@ async function until(predicate, label, seconds = 45) {
 mkdirSync(dirname(root), { recursive: true });
 mkdirSync(root, { mode: 0o700 });
 try {
+  const installer = (op) =>
+    execFileSync(
+      "python",
+      ["../tests/installers.py", op, base, pkg, root, version],
+      {
+        stdio: "inherit",
+      },
+    );
+  if (installed) installer("install");
   selfSigned("controlwire-ca");
   selfSigned("untrusted");
   setDefaultCACertificates([read("controlwire-ca.pem")]);
@@ -185,16 +197,15 @@ try {
   });
   if (mac) {
     const plugins = join(root, "plugins");
-    mkdirSync(plugins);
-    for (const [dir, name] of [
-      [pkg, "controlwire.plugin"],
-      [resolve("../build/Release"), "cw-test-ca.plugin"],
-    ])
-      execFileSync("ditto", [join(dir, name), join(plugins, name)]);
+    execFileSync("ditto", [
+      resolve("../build/Release/cw-test-ca.plugin"),
+      join(plugins, "cw-test-ca.plugin"),
+    ]);
   } else {
-    cpSync(join(pkg, "obs-plugins"), join(base, "obs-plugins"), {
-      recursive: true,
-    });
+    if (!installed)
+      cpSync(join(pkg, "obs-plugins"), join(base, "obs-plugins"), {
+        recursive: true,
+      });
     cpSync(
       resolve("../build/Release/cw-test-ca.dll"),
       join(base, "obs-plugins/64bit/cw-test-ca.dll"),
@@ -213,13 +224,33 @@ try {
     "--disable-shutdown-check",
     "--disable-missing-files-check",
   ];
-  obs = spawn(
-    mac ? "/usr/bin/arch" : exe,
-    mac ? ["-" + arch, exe, ...args] : ["--portable", ...args],
-    { env, cwd: dirname(exe) },
-  );
-  for (const s of [obs.stdout, obs.stderr])
-    s.on("data", (chunk) => (log += chunk));
+  function launch() {
+    obs = spawn(
+      mac ? "/usr/bin/arch" : exe,
+      mac
+        ? ["-" + arch, exe, ...args]
+        : installed
+          ? args
+          : ["--portable", ...args],
+      { env, cwd: dirname(exe) },
+    );
+    for (const s of [obs.stdout, obs.stderr])
+      s.on("data", (chunk) => (log += chunk));
+  }
+  async function stop() {
+    const closed = once(obs, "exit");
+    obs.kill("SIGKILL");
+    await closed;
+    await untilOffline();
+  }
+  async function untilOffline() {
+    for (let i = 0; i < 60; ++i) {
+      if (!(await api("status"))[1].online) return;
+      await wait(250);
+    }
+    throw Error("OBS did not disconnect");
+  }
+  launch();
   // Cold Rosetta translation of OBS's browser module can take over two
   // minutes before ControlWire starts. Time startup separately from TLS.
   if (mac && arch === "x86_64")
@@ -267,6 +298,16 @@ try {
   console.log("Forced WSS disconnect observed");
   await verify();
   assert.equal(leaked, false);
+  if (installed) {
+    if (version === "33.0.3") {
+      await stop();
+      launch();
+      await verify();
+      console.log(version, arch, "installed plugin survived OBS restart");
+    }
+    await stop();
+    installer("remove");
+  }
   assert.ok(!Object.values(tokens).some((t) => logs().includes(t)));
   assert.ok(logs().includes("[CW test] Added ephemeral CA"));
   if (mac)

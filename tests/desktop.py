@@ -15,7 +15,7 @@ probe = Path("build/Release") / ("obs-load" if mac else "obs-load.exe")
 
 
 def run(*cmd, **kwargs):
-    subprocess.run(cmd, check=True, timeout=300, **kwargs)
+    subprocess.run(cmd, check=True, timeout=kwargs.pop("timeout", 300), **kwargs)
 
 
 def check(host, plugin, version, arch):
@@ -62,12 +62,29 @@ def check(host, plugin, version, arch):
 
 
 def frontend(base, arch):
-    run("node", "desktop.mjs", base, plugin, tag, arch, cwd="gateway")
+    if tag == "33.0.3" and not mac:
+        run("node", "desktop.mjs", base, plugin, tag, arch, "portable", cwd="gateway")
+        # Keep the following installed-mode rehearsal independent of the ZIP.
+        binary = base / "obs-plugins/64bit"
+        (binary / "controlwire.dll").unlink()
+        shutil.rmtree(binary / "controlwire")
+    run("node", "desktop.mjs", base, plugin, tag, arch, "installed", cwd="gateway", timeout=480)
 
 
 with TemporaryDirectory() as tmp:
     root = Path(tmp).resolve()
     plugin = root / "installed plugin"
+    platform = "macos" if mac else "windows-x64"
+    previous = root / "v0.1.2.zip"
+    run("curl", "-fsSL", "--retry", "3", "-o", previous,
+        f"https://github.com/mixxorz/controlwire/releases/download/v0.1.2/controlwire-{platform}.zip")
+    digest = ("6d9b4d1061f02d2b16436ac74e10ea994915ac2ae0ef5248b3db08ca846ed6d2" if mac else
+              "03c6378140205f0d6b1f09984f807efd8c270aa5c229a177332387cfe40f5f7c")
+    assert hashlib.sha256(previous.read_bytes()).hexdigest() == digest
+    if mac:
+        run("ditto", "-x", "-k", previous, root / "previous")
+    else:
+        run("7z", "x", previous, "-o" + str(root / "previous"))
     if mac:
         run("ditto", "-x", "-k", "controlwire-macos.zip", plugin)
         run("codesign", "--verify", "--deep", "--strict", plugin / "controlwire.plugin")
@@ -95,16 +112,16 @@ with TemporaryDirectory() as tmp:
                         (base / "Frameworks").symlink_to(mount / "OBS.app/Contents/Frameworks")
                         arch = "arm64" if "Apple" in name else "x86_64"
                         check(base, plugin, spec["qt"], arch)
-                        if tag in ("31.1.0", "33.0.3"):
+                        if tag in ("31.1.0", "32.2.2", "33.0.3"):
                             # Launch from disk like a normal installation. Rosetta
                             # and browser helpers can retain an open DMG.
                             run("ditto", mount / "OBS.app", base / "OBS.app")
                     finally:
                         run("hdiutil", "detach", mount)
-                    if tag in ("31.1.0", "33.0.3"):
+                    if tag in ("31.1.0", "32.2.2", "33.0.3"):
                         frontend(base, arch)
                 else:
                     run("7z", "x", archive, "-o" + str(base))
                     check(base / "bin/64bit", plugin, spec["qt"], "x86_64")
-                    if tag in ("31.1.0", "33.0.3"):
+                    if tag in ("31.1.0", "32.2.2", "33.0.3"):
                         frontend(base, "x86_64")

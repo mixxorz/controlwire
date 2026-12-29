@@ -4,6 +4,8 @@ download() {
   curl -fsSL --retry 4 "$1" -o "$2"
   python -c "import hashlib, pathlib; assert hashlib.sha256(pathlib.Path('$2').read_bytes()).hexdigest() == '$3'"
 }
+package_version=$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' build/CMakeCache.txt | tr -d '\r')
+[[ "$package_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 cp -R docs LICENSE GPL-3.0.txt LGPL-3.0.txt THIRD_PARTY.md README.md dist/
 git archive --format=zip --output=dist/source.zip HEAD
 for version in 6.8.3 6.11.1; do
@@ -34,6 +36,8 @@ if [[ "$RUNNER_OS" == Windows ]]; then
   cp "$QT_ROOT_DIR/bin/Qt6WebSockets.dll" "$dir/6.8.3/ControlWireSockets.dll"
   cp ws/bin/Qt6WebSockets.dll "$dir/6.11.1/ControlWireSockets.dll"
   (cd dist && 7z a ../controlwire-windows-x64.zip . -tzip)
+  iscc="${PROGRAMFILES_X86:-C:/Program Files (x86)}/Inno Setup 6/ISCC.exe"
+  MSYS2_ARG_CONV_EXCL="*" "$iscc" "/DVersion=$package_version" packaging/windows.iss
 else
   download "$base/mac_x64/desktop/qt6_6111/qt6_6111/qt.qt6.6111.addons.qtwebsockets.clang_64/6.11.1-0-202605090526qtwebsockets-MacOS-MacOS_15-Clang-MacOS-MacOS_15-X86_64-ARM64.7z" \
     ws.7z 43e0a0bed24b5dbd7db8f8be8e39cb6d936b1068ce0d47af6ce040add004c930
@@ -71,7 +75,14 @@ else
     codesign --force --sign - "$dir/$fw"
     codesign --force --sign - "$core"
   done
+  plist="$plugin/Contents/Info.plist"
+  plutil -replace CFBundleVersion -string "$package_version" "$plist"
+  plutil -replace CFBundleShortVersionString -string "$package_version" "$plist"
+  legal="$plugin/Contents/Resources/Legal"
+  mkdir -p "$legal"
+  cp dist/{LICENSE,*GPL-3.0.txt,THIRD_PARTY.md,source.zip} "$legal/"
   codesign --force --sign - "$plugin"
   codesign --verify --deep --strict "$plugin"
   ditto -c -k --sequesterRsrc dist controlwire-macos.zip
+  bash packaging/macos.sh "$package_version"
 fi
