@@ -107,7 +107,7 @@ function logs() {
 }
 async function until(predicate, label, seconds = 45) {
   for (let n = 0; n < seconds * 4; n++) {
-    if (obs.exitCode !== null || obs.signalCode)
+    if (obs && (obs.exitCode !== null || obs.signalCode))
       throw Error("OBS exited " + obs.exitCode);
     if (await predicate()) return;
     await wait(250);
@@ -241,14 +241,11 @@ try {
     const closed = once(obs, "exit");
     obs.kill("SIGKILL");
     await closed;
-    await untilOffline();
-  }
-  async function untilOffline() {
-    for (let i = 0; i < 60; ++i) {
-      if (!(await api("status"))[1].online) return;
-      await wait(250);
-    }
-    throw Error("OBS did not disconnect");
+    obs = null;
+    await until(
+      async () => (await api("status"))[1].online === false,
+      "offline",
+    );
   }
   launch();
   // Cold Rosetta translation of OBS's browser module can take over two

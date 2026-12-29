@@ -23,15 +23,18 @@ Look for `online`, `stateHealthy` and `armed` all true. Check `requestStatus.res
 
 ## Installation
 
-Use the CI artifact for your platform and extract its inner archive. Close OBS before installing. Test on a spare installation first.
-
-**Windows x64 and macOS** target official OBS 31.1.x through 33.0.x with Qt **6.8.3** or **6.11.1**. One download per platform includes both runtimes. ControlWire checks the Qt version running inside OBS and declines to load on an unknown version. See [tested builds and compatibility](docs/development.md#desktop-compatibility).
+Quit OBS first. For a test build, download the matching **controlwire-installer** artifact from GitHub Actions and extract the outer ZIP. Restart OBS after installation and open **Tools → ControlWire**. Reinstalling can resume existing schedules, so disarm first if needed.
 
 | Platform | Install |
 | --- | --- |
-| Windows x64 | Merge the archive's `obs-plugins` folder into the OBS installation directory. Keep `controlwire.dll` and the entire adjacent `controlwire` folder together. If upgrading from v0.1.0, remove the old loose `Qt6WebSockets.dll` only if it came from ControlWire and no other plugin needs it. Leave OBS's own Qt files alone. |
-| macOS arm64 or Intel | Replace the entire `controlwire.plugin` bundle in `~/Library/Application Support/obs-studio/plugins/`. CI uses ad hoc signing only. The bundle is not notarized. Prefer a local build if macOS blocks the test artifact. |
+| Mac, Apple silicon or Intel | Open the universal `.pkg` from the account that runs OBS. It replaces the current user's `controlwire.plugin`, including a previous manual install. |
+| Installed Windows x64 | Run the `.exe` as an administrator and confirm the folder containing `bin\64bit\obs64.exe`. Setup installs for all users and migrates the previous ZIP from the selected folder. |
+| Portable Windows | Use the **controlwire-windows-x64** manual ZIP. Merge its `obs-plugins` folder into that portable OBS folder. Keep the DLL and adjacent `controlwire` directory together. |
 | Linux x64 | For native Debian OBS, install `libqt6websockets6` and copy the archive's `controlwire` folder into `~/.config/obs-studio/plugins/`. Flatpak is untested. |
+
+The installers are unsigned. The Mac plugin is ad hoc signed and unnotarized. If your system blocks installation, use a trusted local build. See [installation, migration and removal](docs/installers.md) for manual ZIPs, multiple OBS installations and uninstall instructions.
+
+**Desktop compatibility** covers official OBS 31.1.x through 33.0.x with Qt **6.8.3** or **6.11.1**. The plugin checks the running Qt version and declines unknown builds. See [tested hosts](docs/development.md#desktop-compatibility).
 
 A complete installation includes the native Qt TLS backend. If the panel reports **TLS unavailable**, reinstall the whole package. For a certificate error check the gateway hostname, system clock and trust chain. Keep certificate verification enabled. HTTP 401 means the device credential was rejected. HTTP 403 can indicate the wrong device ID, role or an access policy. Share only the ControlWire diagnostic lines, never credentials.
 

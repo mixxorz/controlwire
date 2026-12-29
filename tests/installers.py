@@ -76,19 +76,23 @@ def remove():
 
 def rehearse():
     assert setup.is_file()
+    print(tag, "testing", setup.name, flush=True)
     if mac:
         assert not target.exists() and not system.exists()
     else:
-        assert not (app.exists() or shared.exists())
+        assert not app.exists() and not list(shared.rglob("*.dll"))
         marker = base / "portable_mode.txt"
         marker.touch()
         for path in (base, base / "absent", None):
             args = [f"/OBSDir={path}"] if path else []
             assert subprocess.run([setup, *flags, *args], timeout=30).returncode != 0
-            assert not shared.exists()
+            assert not list(shared.rglob("*.dll"))
         marker.unlink()
-        run("pwsh", "-NoProfile", "-Command",
-            f"if ((Get-Item -LiteralPath '{setup}').VersionInfo.FileVersion -ne '{version}.0') {{ exit 1 }}")
+        actual = subprocess.check_output(
+            ["pwsh", "-NoProfile", "-Command",
+             f"(Get-Item -LiteralPath '{setup}').VersionInfo.FileVersionRaw.ToString()"], text=True
+        ).strip()
+        assert actual == f"{version}.0", actual
 
     # Confirm an unrelated plugin and local files survive the entire migration.
     markers = [home / path for path in ("plugin_config/controlwire/device.json",
@@ -107,12 +111,16 @@ def rehearse():
     else:
         shutil.copytree(old / "obs-plugins/64bit", manual, dirs_exist_ok=True)
         (manual / "controlwire/keep.txt").touch()
+        # Simulate the other ProgramData layout after an OBS major upgrade.
+        other = legacy if target == shared else shared
+        shutil.copytree(old / "obs-plugins/64bit", other, dirs_exist_ok=True)
     install()
     install()
     if mac:
         assert not stale.exists()
     else:
         assert (manual / "controlwire/keep.txt").exists()
+        assert not list((other / "controlwire").rglob("*.dll"))
     for path in markers:
         assert path.read_text() == "fixture"
         path.unlink()

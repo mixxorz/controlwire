@@ -6,6 +6,8 @@ AppId=com.github.mixxorz.controlwire
 AppName=ControlWire
 AppVersion={#Version}
 VersionInfoVersion={#Version}.0
+VersionInfoTextVersion={#Version}
+VersionInfoProductVersion={#Version}.0
 AppPublisher=ControlWire contributors
 AppPublisherURL=https://github.com/mixxorz/controlwire
 DefaultDirName={autopf}\ControlWire
@@ -19,6 +21,8 @@ OutputDir=..
 OutputBaseFilename=ControlWire-{#Version}-Windows-x64
 Compression=lzma2
 SolidCompression=yes
+AppMutex=OBSStudioCore
+CloseApplications=no
 RestartApplications=no
 LicenseFile=..\dist\LICENSE
 
@@ -60,10 +64,13 @@ begin
   OBS.Values[0] := ExpandConstant('{param:OBSDir|' + Path + '}');
 end;
 
+function GetBinaryType(FileName: String; var Kind: Cardinal): Boolean;
+  external 'GetBinaryTypeW@kernel32.dll stdcall';
+
 function ValidateOBS: String;
 var
   Root, Bin: String;
-  MS, LS: Cardinal;
+  MS, LS, Kind: Cardinal;
 begin
   Root := AddBackslash(OBS.Values[0]);
   Bin := Root + 'bin\64bit\';
@@ -73,6 +80,7 @@ begin
   if FileExists(Root + 'portable_mode') or FileExists(Root + 'portable_mode.txt') or
      FileExists(Root + 'obs_portable_mode') or FileExists(Root + 'obs_portable_mode.txt') then Exit;
   Result := 'Select a supported x64 OBS Studio 31.1 through 33.0 installation.';
+  if not GetBinaryType(Bin + 'obs64.exe', Kind) or (Kind <> 6) then Exit;
   if (MS < $001F0001) or (MS > $00210000) then Exit;
   Legacy := MS < $00210000;
   Result := 'ControlWire requires OBS with Qt 6.8.3 or 6.11.1.';
@@ -94,11 +102,53 @@ begin
   end;
 end;
 
+{ Reject redirected folders before migrating files with elevated rights. }
+function CheckPath(Path: String): Boolean;
+var
+  Info: TFindRec;
+  Parent: String;
+begin
+  Result := False;
+  while Path <> '' do begin
+    Parent := ExtractFileDir(Path);
+    if Parent = Path then Break;
+    if FindFirst(Path, Info) then begin
+      FindClose(Info);
+      if (Info.Attributes and $400) <> 0 then Exit;
+    end;
+    Path := Parent;
+  end;
+  Result := True;
+end;
+
+function LayoutSafe(Dir: String): Boolean;
+begin
+  Result := CheckPath(Dir + '\controlwire\6.8.3\tls') and
+            CheckPath(Dir + '\controlwire\6.11.1\tls');
+end;
+
+function ManualDir: String;
+begin
+  Result := AddBackslash(OBS.Values[0]) + 'obs-plugins\64bit';
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Root: String;
 begin
   Result := ValidateOBS;
   if WizardSilent and (ExpandConstant('{param:OBSDir|}') = '') then
     Result := 'Silent setup requires /OBSDir pointing to an installed OBS Studio folder.';
+  if Result <> '' then Exit;
+  Root := ExpandConstant('{#PluginRoot}');
+  if not (LayoutSafe(ManualDir) and LayoutSafe(Root) and LayoutSafe(Root + '\bin\64bit')) then
+    Result := 'A plugin folder is redirected. Use a standard installation or the manual ZIP.';
+end;
+
+procedure RemoveFile(Path: String);
+begin
+  if FileExists(Path) and not DeleteFile(Path) then
+    RaiseException('Close OBS and remove the old ControlWire file before retrying: ' + Path);
 end;
 
 procedure RemoveOldLayout(Dir: String);
@@ -108,13 +158,13 @@ var
 begin
   if CompareText(Dir, PluginDir('')) = 0 then Exit;
   { Remove only the old ControlWire payload. Never remove a shared Qt6WebSockets.dll. }
-  DeleteFile(Dir + '\controlwire.dll');
+  RemoveFile(Dir + '\controlwire.dll');
   for I := 0 to 1 do begin
     if I = 0 then Runtime := Dir + '\controlwire\6.8.3'
     else Runtime := Dir + '\controlwire\6.11.1';
-    DeleteFile(Runtime + '\tls\qschannelbackend.dll');
-    DeleteFile(Runtime + '\ControlWireSockets.dll');
-    DeleteFile(Runtime + '\controlwire-core.dll');
+    RemoveFile(Runtime + '\tls\qschannelbackend.dll');
+    RemoveFile(Runtime + '\ControlWireSockets.dll');
+    RemoveFile(Runtime + '\controlwire-core.dll');
     RemoveDir(Runtime + '\tls');
     RemoveDir(Runtime);
   end;
@@ -127,7 +177,7 @@ var
 begin
   if CurStep <> ssPostInstall then Exit;
   Root := ExpandConstant('{#PluginRoot}');
-  RemoveOldLayout(AddBackslash(OBS.Values[0]) + 'obs-plugins\64bit');
+  RemoveOldLayout(ManualDir);
   if Legacy then RemoveOldLayout(Root)
   else RemoveOldLayout(Root + '\bin\64bit');
 end;
