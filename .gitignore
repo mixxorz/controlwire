@@ -15,3 +15,5 @@ release/
 sdk/
 controlwire-*.tar.gz
 controlwire-*.zip
+ControlWire-*.pkg
+ControlWire-*.exe

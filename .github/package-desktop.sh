@@ -4,6 +4,8 @@ download() {
   curl -fsSL --retry 4 "$1" -o "$2"
   python -c "import hashlib, pathlib; assert hashlib.sha256(pathlib.Path('$2').read_bytes()).hexdigest() == '$3'"
 }
+package_version=$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' build/CMakeCache.txt | tr -d '\r')
+[[ "$package_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 cp -R docs LICENSE GPL-3.0.txt LGPL-3.0.txt THIRD_PARTY.md README.md dist/
 git archive --format=zip --output=dist/source.zip HEAD
 for version in 6.8.3 6.11.1; do
@@ -12,7 +14,15 @@ for version in 6.8.3 6.11.1; do
     hash=243e3aa11924c8c5c1645e892f62d013caa3766c57512ca926d5b58146646fbf
   fi
   src=qtwebsockets-everywhere-src-$version.tar.xz
-  download "https://download.qt.io/archive/qt/${version%.*}/$version/submodules/$src" "dist/$src" "$hash"
+  download "https://download.qt.io/archive/qt/${version%.*}/$version/submodules/$src" "build/$src" "$hash"
+  # Keep the corresponding source with every download, excluding Qt test keys.
+  python - "$src" <<'PY'
+import sys, tarfile
+with tarfile.open("build/" + sys.argv[1]) as source, tarfile.open("dist/" + sys.argv[1], "w:xz") as output:
+    for entry in source:
+        if not entry.name.endswith((".key", ".cert")):
+            output.addfile(entry, source.extractfile(entry) if entry.isfile() else None)
+PY
 done
 
 # Use native trust stores via the matching TLS plugins from OBS's Qt builds.
@@ -34,6 +44,16 @@ if [[ "$RUNNER_OS" == Windows ]]; then
   cp "$QT_ROOT_DIR/bin/Qt6WebSockets.dll" "$dir/6.8.3/ControlWireSockets.dll"
   cp ws/bin/Qt6WebSockets.dll "$dir/6.11.1/ControlWireSockets.dll"
   (cd dist && 7z a ../controlwire-windows-x64.zip . -tzip)
+  iscc="${ISCC:-C:/Program Files/Inno Setup 7/ISCC.exe}"
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    # Hosted Windows images ship Inno 6, which only builds 32-bit launchers.
+    download https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe \
+      build/inno.exe 8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0
+    MSYS2_ARG_CONV_EXCL="*" ./build/inno.exe /CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART \
+      "/DIR=$(cygpath -w "$PWD/build/inno7")"
+    iscc=build/inno7/ISCC.exe
+  fi
+  MSYS2_ARG_CONV_EXCL="*" "$iscc" "/DVersion=$package_version" packaging/windows.iss
 else
   download "$base/mac_x64/desktop/qt6_6111/qt6_6111/qt.qt6.6111.addons.qtwebsockets.clang_64/6.11.1-0-202605090526qtwebsockets-MacOS-MacOS_15-Clang-MacOS-MacOS_15-X86_64-ARM64.7z" \
     ws.7z 43e0a0bed24b5dbd7db8f8be8e39cb6d936b1068ce0d47af6ce040add004c930
@@ -71,7 +91,14 @@ else
     codesign --force --sign - "$dir/$fw"
     codesign --force --sign - "$core"
   done
+  plist="$plugin/Contents/Info.plist"
+  plutil -replace CFBundleVersion -string "$package_version" "$plist"
+  plutil -replace CFBundleShortVersionString -string "$package_version" "$plist"
+  legal="$plugin/Contents/Resources/Legal"
+  mkdir -p "$legal"
+  cp dist/{LICENSE,*GPL-3.0.txt,THIRD_PARTY.md,source.zip,qtwebsockets-*.tar.xz} "$legal/"
   codesign --force --sign - "$plugin"
   codesign --verify --deep --strict "$plugin"
   ditto -c -k --sequesterRsrc dist controlwire-macos.zip
+  bash packaging/macos.sh "$package_version"
 fi
